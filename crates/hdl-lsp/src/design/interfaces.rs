@@ -14,6 +14,7 @@ pub(super) struct Index {
     components: BTreeMap<(usize, String), Vec<Contract>>,
     sites: BTreeMap<usize, Position>,
     calls: BTreeMap<usize, Call>,
+    arrays: BTreeMap<usize, Vec<String>>,
     rtl_modules: BTreeSet<usize>,
     tables: BTreeMap<usize, Vec<Pin>>,
     pub bvi: BTreeMap<usize, Vec<(String, Range)>>,
@@ -219,6 +220,9 @@ impl Index {
     }
 
     pub fn sv_call(&mut self, id: usize, i: &hdl_verilog::Instance, bad: bool) {
+        if !i.dimensions.is_empty() {
+            self.arrays.insert(id, i.dimensions.clone());
+        }
         self.calls.insert(
             id,
             Call {

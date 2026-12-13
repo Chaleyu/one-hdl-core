@@ -2,11 +2,11 @@
 
 2026-12-13 · 基线为 1.0.0 预发布版 `6a817f8` · 下文按交付顺序排序，未排定发布日期。
 
-**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。M17 增加跨语言接口检查和 BSC 生成 RTL 核对。M18–M21 增加实例级展开、类型布局、预处理和统一语义查询。M22 接入 Slang 结构化语义核对、GHDL 库单元和 BSC 包验证。M23.1–M23.6 增加实例级信号追踪。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
+**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。M17 增加跨语言接口检查和 BSC 生成 RTL 核对。M18–M21 增加实例级展开、类型布局、预处理和统一语义查询。M22 接入 Slang 结构化语义核对、GHDL 库单元和 BSC 包验证。M22.1–M22.6 增加四态常量求值、宏展开来源、成员与重载查询，以及参数化递归和实例数组。M22.7–M22.10 扩充三种编译器的可核对信息，加入差异回归和语义快照缓存。M23.1–M23.6 增加实例级信号追踪。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
 
 ## 本轮进度
 
-按要求跳过 P0，M1–M17 已推送至 GitHub，M18–M22 及 M23.1–M23.6 在本地完成。M23.7 等待侧边栏稳定。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用本地 M22 Core `01a44e3`，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
+已跳过 P0。Core 已完成 M1–M22（含 M22.1–M22.10）和 M23.1–M23.6。M23.7 等待侧边栏稳定后接入编辑器。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用本地 M22 Core `01a44e3`，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
 
 | 里程碑 | 可用入口 | 验收证据 |
 | --- | --- | --- |
@@ -33,6 +33,9 @@
 | M20 | [hdl-preprocessor](../crates/hdl-preprocessor) | 宏、条件编译、包含依赖、编译单元与 UTF-16 位置 |
 | M21 | [hdl-semantic](../crates/hdl-semantic) | 快照内符号 ID、作用域、候选与 `OneHDL/semantic` |
 | M22 | [编译器证据](../README.md#compiler-evidence-m22) | `--compiler-evidence` 和 `OneHDL/compilerEvidence` 核对实例、类型、绑定、库单元及包 |
+| M22.1–M22.3 | [hdl-value](../crates/hdl-value) 与 [SV 求值器](../crates/hdl-elab/src/sv) | 宽整数、四态位向量、常量表达式及 Slang 对照 |
+| M22.4–M22.6 | [进阶语义回归](../crates/hdl-lsp/tests/advanced_smoke.py) | 宏来源、字段布局、重载候选、实例特化、Generate 与实例数组 |
+| M22.7–M22.10 | [编译器对照](../crates/hdl-lsp/tests/differential_smoke.py) 与 [快照缓存](../crates/hdl-lsp/src/design/cache.rs) | 四态参数、字段、生成变量、VHDL 接口、BSV 调度、差异测试和基准 |
 | M23.1–M23.6 | [hdl-trace](../crates/hdl-trace) | `--signal-trace`、驱动与负载、Slang 连接核对及三项 LSP 查询 |
 
 局部查找覆盖模块和块内的直接信号引用，成员引用限于显式命名连接。复杂层次、任务和函数内部的语义尚未覆盖。Testbench 预留时钟、复位和激励，接口和必填参数可能需要手工补齐。声明头带预处理标记时，生成请求保守拒绝。支持 `documentChanges` 的客户端可按文档版本应用编辑，旧客户端需自行复核。
@@ -328,23 +331,24 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 
 - [x] 支持常见进制、带符号常量、算术、比较、移位、逻辑、条件表达式和 `$clog2`。按调用位置传递 Parameter、Localparam 和 Generic。SV 和 VHDL 的静态 if、case 与有界循环生成独立路径，M17 按路径检查接口。
 - [x] [SV 示例](../fixtures/semantics)展开 4 位和 8 位两个实例，分支、局部参数和类型各自独立。[VHDL 示例](../fixtures/semantics-vhdl)验证 4、8、16 位三路 Generic 和 case 的 others 分支。
-- [ ] 继续覆盖四态值、任意精度、用户常量函数和合法的参数递归。当前有深度、实例数和计算预算保护。
+- [x] M22.1–M22.3 已为 SV 接入宽整数、四态值和单表达式常量函数，详见下方验证范围。
+- [ ] 继续覆盖多语句常量函数和非标准下标方向。可终止的参数递归见 M22.6。
 
 ### M19 · 类型与位宽
 
 - [x] 支持常见 SV 标量、向量、整数、符号位、数组、简单 Typedef、Packed Struct / Union、Enum，VHDL 向量、Record、Array、Subtype 及 BSV Bit、UInt、Int。对简单表达式、切片和拼接推导位宽，报告截断、扩展、符号变化及数组形状。
-- [ ] 后续与编译器对照复杂上下文定宽、嵌套复合类型、强制转换和重载。类型提示独立于 M17 检查的退出码。
+- [ ] 后续与编译器对照复杂上下文定宽、嵌套数组、强制转换和重载转换规则。类型提示独立于 M17 检查的退出码。
 
 ### M20 · 预处理与编译上下文
 
 - [x] 按工程顺序处理项目宏、define、undef、条件编译、嵌套宏、参数宏和包含关系。默认文件独立，可通过 `--single-unit` 共享宏环境，`--define` 切换只读分析配置。报告保留展开前后的 UTF-16 列范围、宏定义位置和依赖文件。
-- [ ] 仅处理当前快照中的头文件。后续覆盖任意语句片段插入、宏拼接、字符串化和更多厂商指令。预处理失败会记录问题并保留原文进行结构恢复。
+- [ ] 仅处理当前快照中的头文件。后续覆盖跨行宏调用、任意语句片段插入和更多厂商指令。预处理失败会记录问题并保留原文进行结构恢复。
 
 ### M21 · 符号与作用域
 
 - [x] SV、VHDL 和 BSV 共用快照内的作用域、声明和引用候选。覆盖模块、包、函数、任务、生成块、类、接口、Modport、架构、规则和方法等常见作用域。处理声明遮蔽、跨文件导入、实体与架构关联和多候选歧义。
 - [x] `OneHDL/semantic` 按 URI 和 UTF-16 位置返回定义候选和确定引用。拒绝过期快照。VS Code 的混合层次接入路径、参数、类型和赋值提示，Zed 使用标准调用层次摘要。
-- [ ] 复杂成员路径、继承、重载和语言特定可见性仍需编译器核对。只读查询不授权改写源码。
+- [ ] 带下标的成员路径、继承、复杂重载和语言特定可见性仍需编译器核对。只读查询不授权改写源码。
 
 **验收**　[协议回归](../crates/hdl-lsp/tests/semantics_smoke.py)覆盖 SV、VHDL、[BSV 规则遮蔽](../fixtures/semantics-bsv)、头文件未保存修改、编译单元隔离、候选歧义、循环与过期快照。Slang、GHDL、BSC 分别验证对应样例。当前平台为 macOS arm64，其他宿主尚待验证。
 
@@ -355,9 +359,49 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 - [x] 通过 [CLI 与 LSP](../README.md#compiler-evidence-m22) 显式选择编译器。记录版本、分语言工程配置、文件哈希、Slang 传递依赖和原生诊断，单次报告内去重。沿用私有临时目录、超时、进程取消和工具白名单。每次重新采集，调用前后校验配置、磁盘及编辑器快照。普通设计查询和保存流程不自动采集。
 - [x] GHDL 通过分析后的库目录核对库、实体、包、架构和所属实体。BSC 通过本次生成的非空 `.bo` 核对包名。两者单独报告覆盖范围。
 - [x] [协议与编译器回归](../crates/hdl-lsp/tests/evidence_smoke.py)覆盖实例目标错误、参数、位宽与符号位偏差、同名遮蔽、Unicode 列、未保存编辑、运行中失效、缺失工具、重复诊断、越界依赖、损坏产物及编译失败。CI 默认使用可移植替身，设置 `ONE_HDL_TEST_COMPILERS=1` 追加真实工具。
-- [ ] 后续补充 Slang 缺少的符号位及生成变量绑定、未命名生成块和实例数组，扩大跨版本样例。评估 GHDL 的 Generic、类型和实例导出，以及 BSC 的模块、接口和规则信息。新增编译器证据前继续保留各自原生诊断。
+- [ ] 后续核对 Slang 未导出的符号位、GHDL 约束与实际 Generic 覆盖值，以及 BSC 内联或改名后的规则。保留编译器原生诊断。
 
-**本机验收**　macOS arm64，Slang 12.2.0 在 [SV 样例](../fixtures/semantics)上确认 5 个实例、6 个参数、6 项类型、22 项声明和 9 项引用绑定，未发现确定差异。两个 packed struct 的宽度分别为 5 和 9，导出缺少符号位，另有两处循环引用无法解析，报告为 `partial`。GHDL 6.1.0 核对 4 个库单元，BSC 2026.07.1 核对 1 个包。另用混合项目验证 SV 重复实例、GHDL 非默认库及 BSC 双包依赖。BSV 类型别名的语法恢复提示仅影响 BSV 报告，保留两个已核对的包。其他平台和编辑器内可视化复核待验收。
+**初版验收**　macOS arm64，Slang 12.2.0 在 [SV 样例](../fixtures/semantics)上确认 5 个实例、6 个参数、6 项类型、22 项声明和 9 项引用绑定，未发现确定差异。两个 packed struct 的宽度分别为 5 和 9，导出缺少符号位，另有两处循环引用无法解析，报告为 `partial`。GHDL 6.1.0 核对 4 个库单元，BSC 2026.07.1 核对 1 个包。另用混合项目验证 SV 重复实例、GHDL 非默认库及 BSC 双包依赖。BSV 类型别名的语法恢复提示仅影响 BSV 报告，保留两个已核对的包。其他平台和编辑器内可视化复核待验收。
+
+### M22.1–M22.3 · SystemVerilog 常量求值
+
+- [x] M22.1 新建 [hdl-value](../crates/hdl-value)，通过大整数实现按位宽定长的整数。单个值最多 65,536 位，超出表达式、深度或求值预算时保留未解析状态。
+- [x] M22.2 保留独立的 X/Z 掩码，支持定宽运算、符号扩展、截断、二态转换、普通和全等比较、归约、条件合并、拼接、重复和常量选择。未解析名称与 HDL 四态值分开处理。
+- [x] M22.3 [表达式求值](../crates/hdl-elab/src/sv)接入实例参数、局部常量、位宽及 Generate。支持常用系统函数，以及模块内同类型 `int` 或 `integer` 入参与返回值的单个 return 自动函数。VHDL 保持原整数路径。
+- [x] [Slang 差异测试](../crates/hdl-elab/tests/sv.rs)在本机 Slang 12.2 上核对 182 个表达式的位模式、位宽和符号性。运行方式见 [README](../README.md#sv-constant-evaluation)。默认 Rust 测试不依赖外部工具。
+- [x] [工程样例](../fixtures/semantics-values)验证 128 位值和 X/Z 掩码跨实例传递、100 位总线、未保存修改切换分支及关闭恢复。Schema 1 仅列出可精确表示的 SV 整数。M22.7 通过独立的 `packedParameter` 核对宽值和含 X/Z 的值。
+- [ ] 扩展多维和非零起点的范围查询、复杂用户函数与更多声明上下文。跨平台和真实编辑器窗口内验收待完成。
+
+### M22.4–M22.6 · 宏来源、类型解析与实例展开
+
+- [x] M22.4 [按词法单元展开宏](../crates/hdl-preprocessor/src/expand.rs)，支持默认参数、嵌套实参、拼接、字符串化和展开后再扫描。保留 UTF-16 调用与输出区间，`preprocessing[].expansions[].frames` 记录各层定义位置与父帧。实参可能被省略或重复使用，此时不推测唯一输出范围。调用限于单行，包含文件限于工程快照。
+- [x] M22.5 [类型布局](../crates/hdl-types/src/layout.rs)记录嵌套字段及 SV 打包偏移。实例保留 `types`，新增 `typeIds` 指向本次报告的 `elaboration.typeCatalog`。[语义查询](../crates/hdl-semantic/src/resolve.rs)支持简单 SV 与 VHDL 成员链，按位置实参数量、字面量和已知标识符类型筛选 VHDL 函数重载。证据不足时保留候选。
+- [x] M22.6 [实例特化](../crates/hdl-elab/src/specialization.rs)按定义、架构、整数与完整四态常量环境分配快照内的 `specializationId`。同一祖先路径重复特化时停止，兄弟实例可以复用。结构图的 `cycles` 可能包含可终止递归，实际展开问题见 `elaboration.issues`。递归深度上限为 64，达到上限后继续处理其他分支。
+- [x] [静态展开](../crates/hdl-elab/src/generate.rs)支持 SV 未命名生成块编号与有界多维实例数组。[Slang 导入](../crates/hdl-tools/src/evidence/slang.rs)核对数组范围与成员数量。信号追踪使用实例的四态常量，遇到实例数组端口时标记 `instance-array-port`，避免推测端口位分配。
+- [x] [新增协议回归](../crates/hdl-lsp/tests/advanced_smoke.py)已加入 CI。[样例](../fixtures/semantics-advanced)覆盖含非 BMP 字符的宏调用定位、字段跳转、赋值截断、未保存修改导致的重载歧义、递归终止、兄弟实例和无效数组。执行方式见 [README](../README.md#reading-the-design-report)。
+
+**M22.6 验收记录**　macOS arm64 的基线提交 `ab40d6d` 已包含 hdl-trace 借用冲突修复。开发前通过 67 项 Rust 测试和 20 组协议回归。完成后通过 74 项 Rust 测试、21 组协议回归、格式与 Clippy 检查、发布打包、Zed 双服务检查、VS Code 混合层次适配检查和 66 项导航与悬停测试。真实工具覆盖 Slang 12.2、GHDL 6.1 和 BSC 2026.07.1。Slang 的 182 个表达式全部一致，递归样例的 9 条实例路径全部匹配，合计 24 项匹配、0 项差异、2 项跳过，报告保留 `partial`。尚未在编辑器窗口及其他平台验收。
+
+### M22.7–M22.10 · 编译器对照与语义缓存
+
+- [x] **M22.7**　[Slang 导入](../crates/hdl-tools/src/evidence/slang.rs)与[参数及字段比较](../crates/hdl-lsp/src/design/evidence/packed.rs)核对实例四态常量、位宽、可用符号位、嵌套字段顺序与位偏移，接入成员引用和生成循环变量。循环求值句柄只关联本生成块中唯一同名的 Genvar。保留旧整数行，缺少符号位的十进制整数另报 `parameterWidth`。超过 512 位的值在报告中显示位串摘要，内部使用完整位向量比较。
+- [x] **M22.8**　[编译器产物导入](../crates/hdl-tools/src/evidence/packages.rs)与[接口检查](../crates/hdl-lsp/src/design/evidence/packages.rs)在原有库和包核对上增加两类证据。GHDL 按库导出 XML，按文件、实体和声明顺序核对 Generic、端口、基础类型、方向与简单整数默认值。BSC 读取本次编译产生的调度表并检查同名非空 `.ba`，按综合模块作用域核对方法和规则名。导出失败保留已验证的单元，记录 `detailError` 和覆盖限制。
+- [x] **M22.9**　[表达式对照](../crates/hdl-elab/tests/sv.rs)从 182 个扩展至 310 个，增加 1 至 256 位的移位、除法、拼接及四态运算。[差异测试](../crates/hdl-lsp/tests/differential_smoke.py)已接入 CI，注入 X/Z 互换、符号位错误、错误端口方向、默认值差异、损坏 XML 和调度表等情况。真实工具模式允许按编译器传入多个本机版本，逐个校验最低覆盖及确定差异。
+- [x] **M22.10**　[缓存与基准](../crates/hdl-lsp/src/design/cache.rs)在每个 LSP 服务中保留最近一份不可变设计报告。设计、语义、信号追踪和编译器核对复用同一份原生分析。每次读取工程输入及文件内容，核对根目录、工程修订、XPR、宏、编译单元、BSV RTL 基线、磁盘与编辑器摘要和打开版本。键变化后全量重建。编译器产物不缓存，返回前继续校验快照。
+
+**真实编译器矩阵**　2026-12-13，macOS arm64。每种工具本机各验证一个实际版本。[运行方式](../README.md#differential-tests-and-semantic-cache)。
+
+| 工具与样例 | 匹配 | 确定差异 | 跳过 | 核对范围 |
+|---|---:|---:|---:|---|
+| Slang 12.2.0 · [宽常量](../fixtures/semantics-values) | 53 | 0 | 0 | 14 项四态参数与局部常量，含 128 位值和 X/Z |
+| Slang 12.2.0 · [嵌套类型](../fixtures/semantics-advanced/types) | 26 | 0 | 4 | 10 项字段和 3 项绑定。两处打包结构缺符号位，字符串没有对应布局，宏生成的 bus3 声明列为 0，无法核对引用 |
+| Slang 12.2.0 · [递归](../fixtures/semantics-advanced/recursive) | 29 | 0 | 0 | 9 条实例路径及循环条件和迭代式中的两处变量绑定 |
+| GHDL 6.1.0 · [实体接口](../fixtures/semantics-evidence/probe.vhd) | 6 | 0 | 0 | 两个库单元、一个 Generic 和三个端口 |
+| BSC 2026.07.1 · [综合模块](../fixtures/semantics-evidence/Probe.bsv) | 4 | 0 | 0 | 包、模块 mkProbe、方法 read 及规则 tick |
+
+**回归与基准**　通过 77 项常规 Rust 测试、22 组协议回归、单独运行的 310 个 Slang 表达式对照、格式、Clippy、Release 打包与归档、Zed 双服务检查、VS Code 混合层次适配及 66 项导航与悬停测试。Release 下用 129 个实例分别采样 51 次，先验证缓存命中和直接构建返回相同的完整设计报告。未缓存时中位数为 646 µs，P95 为 819 µs。命中时中位数为 131 µs，P95 为 189 µs。计时包含读取文件，不含 JSON 传输、外部编译器与编辑器界面。
+
+**待验证**　补充其他编译器版本、Linux 与 Windows 实测和真实编辑器窗口验收。后续评估逐文件依赖失效及大工程内存占用，保留外部编译器负责完整设计展开与调度语义。
 
 ## M23 · 实例级信号追踪
 

@@ -6,3 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+hdl-value = { path = "../hdl-value" }
+
+[dev-dependencies]
+tempfile = { version = "3", default-features = false }

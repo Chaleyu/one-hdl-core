@@ -1,5 +1,8 @@
 //! Data-only, line-preserving compilation contexts. The caller supplies the
 //! complete virtual file system and include resolver. No access to the host.
+mod expand;
+mod tokens;
+pub use expand::Frame;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +21,7 @@ pub struct Unit {
 pub struct Expansion {
     pub line: u32,
     pub name: String,
+    pub frames: Vec<Frame>,
     pub original: [u32; 2],
     pub expanded: [u32; 2],
     pub definition: Option<(usize, u32)>,
@@ -25,7 +29,8 @@ pub struct Expansion {
 
 #[derive(Clone)]
 struct Macro {
-    args: Option<Vec<String>>,
+    args: Option<Vec<(String, Option<String>)>>,
+    parameter_bytes: usize,
     body: String,
     site: Option<(usize, u32)>,
 }
@@ -39,39 +44,6 @@ fn ident(s: &str) -> &str {
     &s[..s
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$')
         .unwrap_or(s.len())]
-}
-
-fn args(s: &str) -> Option<(Vec<String>, &str)> {
-    let mut fields = vec![];
-    let mut start = 1;
-    let mut depth = 0;
-    let mut quote = false;
-    for (i, c) in s.char_indices() {
-        if c == '"' {
-            quote = !quote;
-        }
-        if quote {
-            continue;
-        }
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    if i > start || !fields.is_empty() {
-                        fields.push(s[start..i].trim().to_owned());
-                    }
-                    return Some((fields, &s[i + 1..]));
-                }
-            }
-            ',' if depth == 1 => {
-                fields.push(s[start..i].trim().to_owned());
-                start = i + 1;
-            }
-            _ => (),
-        }
-    }
-    None
 }
 
 // Mask comments without changing byte offsets or interpreting quoted text.
@@ -131,6 +103,7 @@ impl Context {
                 name.into(),
                 Macro {
                     args: None,
+                    parameter_bytes: 0,
                     body: value.into(),
                     site: None,
                 },
@@ -206,8 +179,16 @@ impl Context {
                     }
                     let rest = &tail[name.len()..];
                     let (params, body) = if rest.starts_with('(') {
-                        let (a, b) = args(rest).ok_or("invalid macro parameters")?;
-                        (Some(a), b)
+                        let (a, b) = tokens::args(rest).ok_or("invalid macro parameters")?;
+                        let args = a
+                            .into_iter()
+                            .map(tokens::formal)
+                            .collect::<Result<Vec<_>, _>>()?;
+                        if args.iter().map(|(k, _)| k).collect::<BTreeSet<_>>().len() != args.len()
+                        {
+                            return Err("duplicate macro parameter".into());
+                        }
+                        (Some(args), b)
                     } else {
                         (None, rest)
                     };
@@ -223,6 +204,7 @@ impl Context {
                     self.macros.insert(
                         name.into(),
                         Macro {
+                            parameter_bytes: rest.len(),
                             args: params,
                             body,
                             site: Some((id, line)),
@@ -233,6 +215,8 @@ impl Context {
                     self.macros.remove(ident(tail));
                 }
                 "include" => {
+                    let expanded = self.expand(tail, line, &mut Vec::new())?;
+                    let tail = expanded.trim();
                     let name = tail
                         .strip_prefix('"')
                         .and_then(|v| v.strip_suffix('"'))
@@ -250,12 +234,7 @@ impl Context {
                 _ => {
                     blank = false;
                     if emit {
-                        let mut maps = vec![];
-                        let output = self.expand(&stripped, &[], 0, &mut maps)?;
-                        for mut m in maps {
-                            m.line = line;
-                            u.expansions.push(m);
-                        }
+                        let output = self.expand(&stripped, line, &mut u.expansions)?;
                         u.text.push_str(&output);
                     }
                 }
@@ -269,106 +248,6 @@ impl Context {
             return Err("unterminated conditional".into());
         }
         Ok(())
-    }
-    fn expand(
-        &mut self,
-        text: &str,
-        params: &[(String, String)],
-        depth: u8,
-        maps: &mut Vec<Expansion>,
-    ) -> Result<String, String> {
-        if text.len() > 65536 && text.contains('`') {
-            return Err("macro line too large".into());
-        }
-        if depth > 24 {
-            return Err("macro recursion limit".into());
-        }
-        let mut out = String::new();
-        let mut rest = text;
-        while !rest.is_empty() {
-            let first = rest.as_bytes()[0];
-            if first == b'"' {
-                let mut escape = false;
-                let end = rest[1..]
-                    .bytes()
-                    .position(|b| {
-                        let close = b == b'"' && !escape;
-                        escape = b == b'\\' && !escape;
-                        close
-                    })
-                    .map_or(rest.len(), |i| i + 2);
-                out.push_str(&rest[..end]);
-                rest = &rest[end..];
-                continue;
-            }
-            if first != b'`' {
-                let word = ident(rest);
-                if word.is_empty() {
-                    let c = rest.chars().next().unwrap();
-                    out.push(c);
-                    rest = &rest[c.len_utf8()..];
-                } else {
-                    if let Some((_, arg)) = params.iter().find(|(k, _)| k == word) {
-                        self.budget = self
-                            .budget
-                            .checked_sub(arg.len())
-                            .ok_or("macro output limit")?;
-                        out.push_str(arg);
-                    } else {
-                        out.push_str(word);
-                    }
-                    rest = &rest[word.len()..];
-                }
-                continue;
-            }
-            let start = text.len() - rest.len();
-            let name = ident(&rest[1..]);
-            let Some(def) = self.macros.get(name) else {
-                return Err(format!("undefined or unsupported macro {name}"));
-            };
-            self.budget = self
-                .budget
-                .checked_sub(def.body.len() + 16)
-                .ok_or("macro expansion limit")?;
-            let def = def.clone();
-            rest = &rest[1 + name.len()..];
-            let mut bindings = vec![];
-            if let Some(formals) = def.args {
-                if !rest.trim_start().starts_with('(') {
-                    return Err(format!("missing arguments to {name}"));
-                }
-                let (actuals, tail) = args(rest.trim_start()).ok_or("invalid macro arguments")?;
-                rest = tail;
-                if formals.len() != actuals.len() {
-                    return Err(format!("wrong argument count for {name}"));
-                }
-                for (k, v) in formals.into_iter().zip(actuals) {
-                    bindings.push((k, self.expand(&v, params, depth + 1, maps)?));
-                }
-            }
-            let result = self.expand(&def.body, &bindings, depth + 1, maps)?;
-            if out.len() + result.len() > 1 << 20 {
-                return Err("expanded line too large".into());
-            }
-            if depth == 0 {
-                if maps.len() >= 1024 {
-                    return Err("too many expansions on one line".into());
-                }
-                let col = out.encode_utf16().count() as u32;
-                maps.push(Expansion {
-                    line: 0,
-                    name: name.into(),
-                    definition: def.site,
-                    original: [
-                        text[..start].encode_utf16().count() as u32,
-                        text[..text.len() - rest.len()].encode_utf16().count() as u32,
-                    ],
-                    expanded: [col, col + result.encode_utf16().count() as u32],
-                });
-            }
-            out.push_str(&result);
-        }
-        Ok(out)
     }
 }
 
@@ -395,5 +274,67 @@ mod tests {
         assert_eq!(u.expansions[0].definition, Some((1, 1)));
         assert_eq!(u.inactive_lines, [2, 6]);
         assert!(!c.process(0, &files, &|_, _| Some(0)).issues.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod macros {
+    use super::*;
+    #[test]
+    fn nested_paste_and_source_frames() {
+        let files = vec![
+            r#"`define H "defs.svh"
+`include `H
+/*🚀*/ wire `OUT(foo,3); wire `CAT(bar,9);
+"#
+            .into(),
+            r#"`define CAT(a,b) a``b
+`define OUT(x,n) `CAT(x,n)
+"#
+            .into(),
+        ];
+        let u = Context::new(&[]).process(0, &files, &|_, name| (name == "defs.svh").then_some(1));
+        assert!(u.issues.is_empty(), "{:?}", u.issues);
+        assert!(u.text.contains("wire foo3; wire bar9;"));
+        let e = &u.expansions[0];
+        assert_eq!(e.original, [12, 23]);
+        assert_eq!(e.expanded, [12, 16]);
+        assert_eq!(e.frames[1].parent, Some(0));
+        assert_eq!(e.frames[1].definition, Some((1, 0)));
+        assert_eq!(e.frames[1].expanded, Some([12, 16]));
+        assert_eq!(e.frames[1].pastes, 1);
+        assert_eq!(u.expansions[1].expanded, [23, 27]);
+    }
+    #[test]
+    fn delimiters_defaults_and_opaque_tokens() {
+        let text = r#"`define S(x) `"x`"
+`define PAIR(x,y=8) x + y
+`define FIRST(x,y) x
+`define FIX(x) "x" x \x
+string s=`S(hello);
+logic [`PAIR(3,):0] b;
+`FIRST("a\",b", {a,b})
+`FIX(w)
+"#;
+        let u = Context::new(&[]).process(0, &[text.into()], &|_, _| None);
+        assert!(u.issues.is_empty(), "{:?}", u.issues);
+        assert!(u.text.contains(r#"string s="hello";"#));
+        assert!(u.text.contains("3 + 8"));
+        assert!(u.text.contains(r#""a\",b""#));
+        assert!(u.text.contains(r#""x" w \x"#));
+        assert_eq!(u.expansions[0].frames[0].stringifications, 1);
+    }
+    #[test]
+    fn malformed_and_recursive_calls() {
+        for text in [
+            "`define A(x) x\n`A({1,2])",
+            "`define A `A\n`A",
+            "`define A(x,x) x\n`A(1,2)",
+            "`define A(x) x``\n`A(1)",
+            "`define A(x) `\"x\n`A(1)",
+        ] {
+            let u = Context::new(&[]).process(0, &[text.into()], &|_, _| None);
+            assert!(!u.issues.is_empty(), "{text}");
+        }
     }
 }

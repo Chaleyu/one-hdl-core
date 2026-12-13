@@ -1,9 +1,11 @@
 //! Snapshot-local symbols, lexical scopes and references from active syntax.
 //! Scope and symbol IDs index their respective vectors, never another snapshot.
+mod functions;
 mod gates;
+mod resolve;
 use hdl_core::Source;
 use hdl_elab::{generate::Gate, key};
-use hdl_types::Values;
+use hdl_types::{Constant, Values};
 use lsp_types::{Position, Range};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +40,8 @@ pub struct Scope {
 pub struct Facts {
     pub drives: Vec<Drive>,
     pub aliases: BTreeMap<String, String>,
-    pub constants: BTreeMap<String, String>,
+    pub constants: BTreeMap<String, Constant>,
+    pub functions: BTreeMap<String, hdl_elab::sv::Function>,
     pub signals: BTreeMap<String, String>,
     pub assignments: Vec<(String, String, Range)>,
 }
@@ -68,6 +71,8 @@ pub struct Symbol {
     pub range: Range,
     pub ty: Option<String>,
     pub layout: Option<hdl_types::Layout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -84,6 +89,8 @@ pub struct Model {
     pub scopes: Vec<Scope>,
     pub symbols: Vec<Symbol>,
     pub references: Vec<Reference>,
+    #[serde(skip)]
+    uses: resolve::Uses,
     #[serde(skip)]
     pub gates: BTreeMap<(usize, Position), Vec<Gate>>,
     #[serde(skip)]
@@ -103,6 +110,11 @@ fn scope_kind(n: Node) -> Option<&'static str> {
         "entity_declaration" => Some("entity"),
         "class_declaration" => Some("class"),
         "function_declaration" | "function_body" => Some("function"),
+        "subprogram_definition" | "subprogram_declaration"
+            if child(n, "function_specification").is_some() =>
+        {
+            Some("function")
+        }
         "task_declaration" => Some("task"),
         "modport_item" => Some("modport"),
         "component_declaration" => Some("component"),
@@ -122,6 +134,9 @@ fn scope_name(n: Node<'_>) -> Option<Node<'_>> {
             }
             return Some(id);
         }
+    }
+    if let Some(spec) = child(n, "function_specification") {
+        return spec.child_by_field_name("function");
     }
     if n.kind() == "modport_item" {
         return n.named_child(0);
@@ -222,6 +237,16 @@ impl Model {
         let s = &mut self.scopes[scope];
         let id = self.symbols.len();
         let vhdl = s.language == "vhdl";
+        let kind = if s.kind == "member" && kind == "signal" {
+            "field"
+        } else {
+            kind
+        };
+        if kind == "field" {
+            if let Some(owner) = s.parent {
+                self.uses.field(src, n, owner, id, vhdl)
+            }
+        }
         let k = key(&name, vhdl);
         s.names.entry(k.clone()).or_default().push(id);
         let mut layout = None;
@@ -245,6 +270,7 @@ impl Model {
             range: src.range(n),
             ty,
             layout,
+            signature: None,
         });
     }
 
@@ -259,11 +285,23 @@ impl Model {
         let library = library.to_ascii_lowercase();
         let mut stack: Vec<(usize, usize)> = vec![];
         let mut declared = BTreeSet::new();
+        let mut numbers = BTreeMap::new();
+        let mut counts = BTreeMap::<usize, usize>::new();
         let mut cursor = src.root().walk();
         loop {
             let n = cursor.node();
             let k = n.kind();
             let parent = stack.last().map(|(_, i)| *i);
+            if matches!(
+                k,
+                "loop_generate_construct" | "conditional_generate_construct"
+            ) {
+                if let Some(owner) = parent {
+                    let number = counts.entry(owner).or_default();
+                    *number += 1;
+                    numbers.insert(n.id(), *number);
+                }
+            }
             let kind_scope = if parent.is_none() {
                 Some("file")
             } else if vhdl && k == "interface_declaration" {
@@ -276,6 +314,24 @@ impl Model {
                 if let (Some(p), Some(name)) = (parent, scope_name(n)) {
                     self.declare(p, src, name, what, None);
                     declared.insert(name.id());
+                    if what == "function" && vhdl {
+                        let f = self.symbols.last_mut().unwrap();
+                        f.signature = resolve::signature(src, n);
+                        f.ty = child(n, "function_specification")
+                            .and_then(|spec| spec.child_by_field_name("type"))
+                            .map(|t| src.slice(t).into());
+                    }
+                    if what == "function" && k == "function_declaration" {
+                        let key = src.slice(name).to_string();
+                        let scope = &mut self.scopes[p];
+                        if scope.names[&key].len() == 1 {
+                            if let Some(f) = functions::single_return(src, n) {
+                                scope.facts.functions.insert(key, f);
+                            }
+                        } else {
+                            scope.facts.functions.remove(&key);
+                        }
+                    }
                     if what == "package" {
                         self.packages
                             .entry((language, library.clone(), key(src.slice(name), vhdl)))
@@ -316,7 +372,7 @@ impl Model {
                     if let Some(pos) = pos {
                         self.call_scopes.insert((id, src.range(pos).start), scope);
                         self.gates
-                            .insert((id, src.range(pos).start), gates::collect(src, n));
+                            .insert((id, src.range(pos).start), gates::collect(src, n, &numbers));
                     }
                 }
                 "package_import_item" | "import_declaration" => {
@@ -360,7 +416,7 @@ impl Model {
                             assignment: s.facts.assignments.len(),
                             range: src.range(n),
                             continuous: !n.has_error(),
-                            gates: gates::collect(src, n),
+                            gates: gates::collect(src, n, &numbers),
                         });
                         s.facts.assignments.push((
                             src.slice(lhs).into(),
@@ -383,7 +439,7 @@ impl Model {
                                     k,
                                     "net_assignment" | "concurrent_simple_signal_assignment"
                                 ) && !n.has_error(),
-                                gates: gates::collect(src, n),
+                                gates: gates::collect(src, n, &numbers),
                             });
                             s.facts.assignments.push((
                                 src.slice(a).into(),
@@ -402,9 +458,19 @@ impl Model {
                     if let (Some(name), Some(expr)) =
                         (n.named_child(0), child(n, "constant_param_expression"))
                     {
-                        s.facts
-                            .constants
-                            .insert(src.slice(name).into(), src.slice(expr).into());
+                        let ty = n
+                            .parent()
+                            .and_then(|p| p.parent())
+                            .and_then(|decl| child(decl, "data_type_or_implicit"))
+                            .map(|t| src.slice(t).to_owned())
+                            .unwrap_or_default();
+                        s.facts.constants.insert(
+                            src.slice(name).into(),
+                            Constant {
+                                ty,
+                                expr: src.slice(expr).into(),
+                            },
+                        );
                     }
                 }
                 "constant_declaration" if vhdl => {
@@ -413,9 +479,13 @@ impl Model {
                         child(n, "initialiser").and_then(|i| child(i, "conditional_expression")),
                     ) {
                         for name in children(names) {
-                            s.facts
-                                .constants
-                                .insert(key(src.slice(name), true), src.slice(value).into());
+                            s.facts.constants.insert(
+                                key(src.slice(name), true),
+                                Constant {
+                                    ty: String::new(),
+                                    expr: src.slice(value).into(),
+                                },
+                            );
                         }
                     }
                 }
@@ -436,6 +506,7 @@ impl Model {
                     matches!(
                         p.kind(),
                         "hierarchical_identifier"
+                            | "genvar_iteration"
                             | "constant_primary"
                             | "net_lvalue"
                             | "name"
@@ -463,6 +534,7 @@ impl Model {
                                 a.kind() == "association_element" && a.named_child(0) == Some(p)
                             }))
                 }) {
+                    self.uses.reference(src, n, self.references.len(), vhdl);
                     self.references.push(Reference {
                         scope,
                         name: src.slice(n).into(),
@@ -567,38 +639,14 @@ impl Model {
                 }
             }
         }
-        for r in &mut self.references {
-            let mut scope = Some(r.scope);
-            let name = key(&r.name, self.scopes[r.scope].language == "vhdl");
-            while let Some(i) = scope {
-                budget = budget.checked_sub(1).ok_or("scope lookup limit")?;
-                let s = &self.scopes[i];
-                if let Some(ids) = s
-                    .names
-                    .get(&name)
-                    .or_else(|| {
-                        owners
-                            .get(&i)
-                            .and_then(|owner| self.scopes[*owner].names.get(&name))
-                    })
-                    .or_else(|| imports.get(&i).and_then(|map| map.get(&name)))
-                {
-                    budget = budget
-                        .checked_sub(ids.len())
-                        .ok_or("reference candidate limit")?;
-                    r.candidates = ids.clone();
-                    r.candidates.sort_unstable();
-                    r.candidates.dedup();
-                    r.state = if r.candidates.len() == 1 {
-                        "resolved"
-                    } else {
-                        "ambiguous"
-                    };
-                    break;
-                }
-                scope = s.parent;
-            }
+        resolve::Lookup {
+            scopes: &self.scopes,
+            symbols: &self.symbols,
+            owners,
+            imports: &imports,
+            budget,
         }
+        .resolve(&mut self.references, &self.uses)?;
         for (id, names) in imports {
             for (name, ids) in names {
                 if let [sym] = ids.as_slice() {

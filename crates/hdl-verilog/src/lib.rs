@@ -39,6 +39,8 @@ pub struct Module {
 #[serde(rename_all = "camelCase")]
 pub struct Instance {
     pub generated: bool,
+    #[serde(skip)]
+    pub dimensions: Vec<String>,
     pub target: String,
     pub target_range: Range,
     pub name: String,
@@ -251,8 +253,16 @@ fn instance(src: &Source, n: Node<'_>) -> Option<Instance> {
             _ => enclosing = node.parent(),
         }
     }
+    let owner = name.parent()?;
+    let mut cursor = owner.walk();
+    let dimensions = owner
+        .named_children(&mut cursor)
+        .filter(|d| d.kind() == "unpacked_dimension")
+        .map(|d| src.slice(d).to_owned())
+        .collect();
     Some(Instance {
         generated,
+        dimensions,
         target: src.slice(target).into(),
         target_range: src.range(target),
         name: src.slice(name).into(),

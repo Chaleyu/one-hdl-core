@@ -1,7 +1,9 @@
-//! Checked static integers and bounded generate branches. Unknown values
-//! propagate separately from syntax so dead conditional arms can be skipped.
+//! Static integral expressions and bounded generate branches. The integer adapter
+//! only projects known SV values that fit in i64. VHDL keeps checked arithmetic.
 use std::collections::BTreeMap;
 pub mod generate;
+pub mod specialization;
+pub mod sv;
 
 pub fn key(name: &str, vhdl: bool) -> String {
     if vhdl {
@@ -14,53 +16,23 @@ pub fn key(name: &str, vhdl: bool) -> String {
 pub type Env = BTreeMap<String, i64>;
 
 pub fn eval(text: &str, names: &Env, vhdl: bool) -> Option<i64> {
+    if !vhdl {
+        return sv::Constants::default()
+            .eval(text, names, None)
+            .ok()?
+            .to_i64();
+    }
     if text.len() > 1024 || text.contains("--") || text.contains("++") {
         return None;
     }
-    let mut p = Parser {
-        rest: text,
-        names,
-        vhdl,
-    };
+    let mut p = VhdlParser { rest: text, names };
     let n = p.expr(0, 0)?;
     p.rest.trim().is_empty().then_some(n)?
 }
 
-struct Parser<'a> {
+struct VhdlParser<'a> {
     rest: &'a str,
     names: &'a Env,
-    vhdl: bool,
-}
-
-fn literal(word: &str) -> Option<i64> {
-    let s = word.replace('_', "");
-    let Some((sz, data)) = s.split_once('\'') else {
-        return s.parse::<i32>().ok().map(i64::from);
-    };
-    let bits = if sz.is_empty() {
-        32
-    } else {
-        sz.parse::<u32>().ok()?
-    };
-    if !(1..=63).contains(&bits) {
-        return None;
-    }
-    let signed = data.starts_with(['s', 'S']);
-    let data = data.strip_prefix(['s', 'S']).unwrap_or(data);
-    let radix = match data.as_bytes().first()?.to_ascii_lowercase() {
-        b'b' => 2,
-        b'o' => 8,
-        b'd' => 10,
-        b'h' => 16,
-        _ => return None,
-    };
-    let mask = 1u64 << bits;
-    let value = u64::from_str_radix(&data[1..], radix).ok()? & (mask - 1);
-    Some(if signed && value >= mask / 2 {
-        (value as i128 - mask as i128) as i64
-    } else {
-        value as i64
-    })
 }
 
 fn binary(op: &str, a: i64, b: i64) -> Option<i64> {
@@ -97,7 +69,7 @@ fn binary(op: &str, a: i64, b: i64) -> Option<i64> {
     i32::try_from(n).ok().map(i64::from)
 }
 
-impl Parser<'_> {
+impl VhdlParser<'_> {
     fn eat(&mut self, token: &str) -> bool {
         self.rest = self.rest.trim_start();
         if let Some(rest) = self.rest.strip_prefix(token) {
@@ -134,27 +106,15 @@ impl Parser<'_> {
         }
         let (word, rest) = self.rest.split_at(n);
         self.rest = rest;
-        if word == "$clog2" && self.eat("(") {
-            let v = self.expr(0, d + 1)?;
-            return self.eat(")").then_some(v.filter(|n| *n >= 0).map(|n| {
-                if n < 2 {
-                    0
-                } else {
-                    i64::from(64 - (n - 1).leading_zeros())
-                }
-            }));
+        if word.starts_with(|c: char| c.is_ascii_digit()) {
+            return Some(word.replace('_', "").parse::<i32>().ok().map(i64::from));
         }
-        if word.starts_with(|c: char| c.is_ascii_digit() || c == '\'') {
-            return Some(literal(word));
-        }
-        let name = key(word, self.vhdl);
-        if self.vhdl {
-            match name.as_str() {
-                "true" => return Some(Some(1)),
-                "false" => return Some(Some(0)),
-                "not" => return Some(self.atom(d + 1)?.map(|x| i64::from(x == 0))),
-                _ => (),
-            }
+        let name = key(word, true);
+        match name.as_str() {
+            "true" => return Some(Some(1)),
+            "false" => return Some(Some(0)),
+            "not" => return Some(self.atom(d + 1)?.map(|x| i64::from(x == 0))),
+            _ => (),
         }
         Some(self.names.get(&name).copied())
     }
@@ -194,9 +154,6 @@ impl Parser<'_> {
             ];
             let Some((op, prec)) = ops.into_iter().find(|(op, _)| {
                 let word = op.as_bytes()[0].is_ascii_alphabetic();
-                if !self.vhdl && (word || matches!(*op, "=" | "/=")) {
-                    return false;
-                }
                 self.rest
                     .get(..op.len())
                     .is_some_and(|s| s.eq_ignore_ascii_case(op))
@@ -232,6 +189,9 @@ mod tests {
     fn constants() {
         let e = Env::from([("w".into(), 8)]);
         for (s, n) in [
+            ("1<<64", 0),
+            ("2147483647+1", -2147483648),
+            ("2**999999", 0),
             ("8'hff", 255),
             ("8'shff", -1),
             ("4'b0111 + 3'o5", 12),
@@ -243,16 +203,7 @@ mod tests {
             assert_eq!(eval(s, &e, false), Some(n), "{s}");
         }
         assert_eq!(eval("W mod 3 = 2 AND W > 0", &e, true), Some(1));
-        for s in [
-            "3'bx10",
-            "1/0",
-            "1<<64",
-            "x",
-            "2147483647+1",
-            "2**999999",
-            "1=0",
-            "é",
-        ] {
+        for s in ["3'bx10", "1/0", "x", "1=0", "é"] {
             assert_eq!(eval(s, &e, false), None, "{s}");
         }
     }

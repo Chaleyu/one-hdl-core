@@ -1,6 +1,9 @@
 //! Expand per invocation. Structural edges remain stable for M16 consumers.
 use super::*;
-use hdl_elab::generate::branches;
+use hdl_elab::{
+    generate::{arrays, branches_with},
+    specialization::Specializations,
+};
 use hdl_semantic::Model;
 use hdl_trace::Instance;
 use hdl_types::key;
@@ -10,6 +13,9 @@ use hdl_types::key;
 pub(in crate::design) struct Elaboration {
     pub instances: Vec<Instance>,
     pub issues: Vec<String>,
+    type_catalog: Vec<hdl_types::Layout>,
+    #[serde(skip)]
+    registry: hdl_types::TypeTable,
     type_diagnostics: Vec<Conversion>,
 }
 #[derive(Serialize)]
@@ -74,7 +80,15 @@ impl Elaboration {
             .collect::<Vec<_>>();
         (!params.is_empty()).then(|| params.join(", "))
     }
-    fn describe(&mut self, t: &Task, idx: &Index, model: &Model, scopes: &[Option<usize>]) {
+    fn describe(
+        &mut self,
+        t: &Task,
+        idx: &Index,
+        model: &Model,
+        scopes: &[Option<usize>],
+        specialization_id: usize,
+        constants: std::sync::Arc<hdl_elab::sv::Constants>,
+    ) {
         let mut types = BTreeMap::new();
         if let Some(c) = idx.contracts.get(&t.node) {
             for p in &c.ports {
@@ -87,7 +101,7 @@ impl Elaboration {
                 .keys()
                 .chain(c.parameters.iter().map(|p| &p.name))
             {
-                if !t.env.names.contains_key(&key(k, c.vhdl)) {
+                if !t.env.contains(&key(k, c.vhdl)) {
                     self.issues
                         .push(format!("{}: unresolved or cyclic constant {k}", t.path));
                 }
@@ -135,6 +149,13 @@ impl Elaboration {
             path: t.path.clone(),
             edge: t.edge,
             values: t.env.names.clone(),
+            specialization_id,
+            constants,
+            array_element: t.edge.is_some_and(|e| idx.arrays.contains_key(&e)),
+            type_ids: types
+                .iter()
+                .map(|(name, layout)| (name.clone(), self.registry.intern(layout)))
+                .collect(),
             types,
         });
     }
@@ -172,6 +193,7 @@ impl Index {
         for (&id, c) in &mut self.contracts {
             if let Some(scope) = scopes[id] {
                 let s = &model.scopes[scope];
+                c.functions.extend(s.facts.functions.clone());
                 for x in [s.parent, Some(scope)].into_iter().flatten() {
                     c.aliases.extend(model.scopes[x].facts.aliases.clone());
                     c.constants.extend(model.scopes[x].facts.constants.clone());
@@ -221,33 +243,61 @@ impl Index {
                 architecture: None,
             });
         }
+        if work.is_empty() && input.top.is_none() {
+            // A parameterized module may be its own only incoming edge.
+            // Keep mutual cycles without a configured root unresolved.
+            let external: BTreeSet<_> = g
+                .edges
+                .iter()
+                .filter_map(|e| {
+                    let to = e.child()?;
+                    (e.from != Some(to)).then_some(to)
+                })
+                .collect();
+            for id in (0..g.nodes.len()).rev() {
+                if external.contains(&id)
+                    || !outgoing[id].iter().any(|&e| g.edges[e].child() == Some(id))
+                {
+                    continue;
+                }
+                let Some(c) = self.contracts.get(&id).filter(|c| !c.parameters.is_empty()) else {
+                    continue;
+                };
+                work.push(Task {
+                    node: id,
+                    parent: None,
+                    edge: None,
+                    path: g.nodes[id].name.clone(),
+                    env: c.defaults(),
+                    ancestors: vec![],
+                    architecture: None,
+                });
+            }
+        }
         if work.is_empty() && !g.cycles.is_empty() {
             summary
                 .elaboration
                 .issues
                 .push("No acyclic root for elaboration".into());
         }
+        let mut specializations = Specializations::default();
         let mut budget = 1_000_000usize;
         let mut generate_budget = 32768;
         while let Some(mut t) = work.pop() {
-            if t.path.len() > 2048
-                || t.ancestors.len() >= 64
-                || summary.elaboration.instances.len() + work.len() > 16384
-            {
+            if summary.elaboration.instances.len() + work.len() >= 16384 {
                 summary
                     .elaboration
                     .issues
-                    .push("Instance depth or count limit".into());
+                    .push("Instance count limit".into());
                 break;
             }
-            if t.ancestors.contains(&t.node) {
+            if t.ancestors.len() >= 64 || t.path.len() > 2048 {
                 summary
                     .elaboration
                     .issues
-                    .push(format!("{}: recursive instance", t.path));
+                    .push(format!("Instance depth or path limit at {}", t.path));
                 continue;
             }
-            t.ancestors.push(t.node);
             if let Some(scope) = scopes[t.node] {
                 let f = &model.scopes[scope].facts;
                 budget = budget
@@ -275,8 +325,20 @@ impl Index {
                         .push(format!("{}: unresolved or cyclic constant {k}", t.path));
                 }
             }
+            let (spec, constants) =
+                specializations.intern(t.node, t.architecture, &t.env.names, &t.env.sv);
+            if t.ancestors.contains(&spec) {
+                summary.elaboration.issues.push(format!(
+                    "{}: recursive instance with repeated specialization {spec}",
+                    t.path
+                ));
+                continue;
+            }
+            t.ancestors.push(spec);
             let parent_id = summary.elaboration.instances.len();
-            summary.elaboration.describe(&t, self, model, &scopes);
+            summary
+                .elaboration
+                .describe(&t, self, model, &scopes, spec, constants);
             let parent = self.contracts.get(&t.node);
             let signals = self.signals.get(&from).map_or(&[][..], Vec::as_slice);
             for &i in outgoing[from].iter().rev() {
@@ -286,7 +348,22 @@ impl Index {
                     .gates
                     .get(&(e.source, start))
                     .map_or(&[][..], Vec::as_slice);
-                let paths = match branches(gates, &t.env.names, t.env.vhdl, &mut generate_budget) {
+                let paths = match branches_with(
+                    gates,
+                    &t.env.names,
+                    t.env.vhdl,
+                    &mut generate_budget,
+                    &t.env.sv,
+                )
+                .and_then(|paths| {
+                    arrays(
+                        paths,
+                        self.arrays.get(&i).map_or(&[][..], Vec::as_slice),
+                        &t.env.names,
+                        &t.env.sv,
+                        &mut generate_budget,
+                    )
+                }) {
                     Ok(paths) => paths,
                     Err(issue) => {
                         summary
@@ -298,12 +375,20 @@ impl Index {
                 };
                 for branch in paths.into_iter().rev() {
                     let path = format!(
-                        "{}.{}{}",
+                        "{}.{}{}{}",
                         t.path,
                         branch.path,
-                        e.instance.as_deref().unwrap_or(&e.target)
+                        e.instance.as_deref().unwrap_or(&e.target),
+                        branch.suffix
                     );
-                    if path.len() > 2048 || work.len() >= 16384 {
+                    if path.len() > 2048 {
+                        summary
+                            .elaboration
+                            .issues
+                            .push(format!("Instance path limit under {}", t.path));
+                        continue;
+                    }
+                    if work.len() >= 16384 {
                         return Err(invalid("Instance expansion limit"));
                     }
                     let Some(dest) = e.child() else {
@@ -323,6 +408,7 @@ impl Index {
                     let cost = 1
                         + signals.len()
                         + t.env.names.len()
+                        + t.env.sv.functions.len()
                         + target.map_or(0, |c| {
                             c.ports.len() + c.parameters.len() + c.constants.len()
                         })
@@ -334,6 +420,9 @@ impl Index {
                         .checked_sub(cost)
                         .ok_or_else(|| invalid("Too many instance comparisons"))?;
                     let mut caller = t.env.clone();
+                    for name in branch.bindings.keys() {
+                        caller.sv.vectors.remove(name);
+                    }
                     caller.names.extend(branch.bindings);
                     let mut check = Check::default();
                     if let Some(target) = target {
@@ -363,6 +452,17 @@ impl Index {
                         vhdl: target.is_some_and(|c| c.vhdl),
                         ..Values::default()
                     });
+                    // Charge retained packed data against the shared expansion
+                    // budget before queueing thousands of specialized copies.
+                    let words: usize = env
+                        .sv
+                        .vectors
+                        .values()
+                        .map(|v| v.width().div_ceil(64))
+                        .sum();
+                    budget = budget
+                        .checked_sub(words)
+                        .ok_or_else(|| invalid("Packed instance value limit"))?;
                     if report {
                         summary.at(&path, Some(i), e.source, check);
                     }
@@ -378,6 +478,8 @@ impl Index {
                 }
             }
         }
+        summary.elaboration.type_catalog =
+            std::mem::take(&mut summary.elaboration.registry).into_layouts();
         Ok(())
     }
 }

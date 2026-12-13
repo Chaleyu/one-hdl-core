@@ -2,12 +2,80 @@ use super::{key, Values};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Layout {
     pub kind: String,
     pub bits: i64,
     pub signed: bool,
     pub unpacked: Vec<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Field>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Field {
+    pub name: String,
+    pub layout: Layout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lsb: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct TypeId(pub usize);
+
+/// Layout identity is local to one snapshot and includes field order and shape.
+#[derive(Default)]
+pub struct TypeTable(BTreeMap<Layout, TypeId>);
+impl TypeTable {
+    pub fn intern(&mut self, layout: &Layout) -> TypeId {
+        if let Some(&id) = self.0.get(layout) {
+            return id;
+        }
+        let id = TypeId(self.0.len());
+        self.0.insert(layout.clone(), id);
+        id
+    }
+    pub fn into_layouts(self) -> Vec<Layout> {
+        let mut entries = self.0.into_iter().collect::<Vec<_>>();
+        entries.sort_unstable_by_key(|(_, id)| id.0);
+        entries.into_iter().map(|(layout, _)| layout).collect()
+    }
+}
+
+fn split_outer(s: &str, sep: char) -> Option<Vec<&str>> {
+    let mut start = 0;
+    let mut stack = Vec::new();
+    let mut parts = Vec::new();
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => stack.push(')'),
+            '[' => stack.push(']'),
+            '{' => stack.push('}'),
+            ')' | ']' | '}' if stack.pop() != Some(c) => return None,
+            _ if c == sep && stack.is_empty() => {
+                parts.push(s[start..i].trim());
+                start = i + c.len_utf8();
+            }
+            _ => (),
+        }
+    }
+    parts.push(s[start..].trim());
+    stack.is_empty().then_some(parts)
+}
+fn member_parts(member: &str, record: bool) -> Option<(&str, Vec<&str>)> {
+    if record {
+        let (names, ty) = member.split_once(':')?;
+        return Some((ty.trim(), split_outer(names, ',')?));
+    }
+    let mut names = split_outer(member, ',')?;
+    let (ty, first) = names[0].rsplit_once(char::is_whitespace)?;
+    names[0] = first;
+    Some((ty.trim(), names))
+}
+fn field_name(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$'))
 }
 
 fn shape(kind: &str, bits: i64, signed: bool) -> Layout {
@@ -16,6 +84,7 @@ fn shape(kind: &str, bits: i64, signed: bool) -> Layout {
         bits,
         signed,
         unpacked: Vec::new(),
+        members: Vec::new(),
     }
 }
 
@@ -92,41 +161,50 @@ impl Values {
             } else {
                 t.split_once('{')?.1.strip_suffix('}')?
             };
-            let mut widths = Vec::new();
-            for member in body.split(';').map(str::trim).filter(|x| !x.is_empty()) {
-                let (ty, names) = if record {
-                    let (fields, ty) = member.split_once(':')?;
-                    (ty, fields)
-                } else {
-                    let (ty, name) = member.rsplit_once(char::is_whitespace)?;
-                    if name.contains('[') {
+            let union = t.starts_with("union");
+            let mut out = shape(
+                t.split_whitespace().next()?,
+                0,
+                t.starts_with("struct packed signed") || t.starts_with("union packed signed"),
+            );
+            for member in split_outer(body, ';')?
+                .into_iter()
+                .filter(|s| !s.is_empty())
+            {
+                let (ty, names) = member_parts(member, record)?;
+                for name in names {
+                    if !field_name(name) || out.members.iter().any(|f| f.name == name) {
                         return None;
                     }
-                    (ty, name)
-                };
-                let l = self.describe(ty, work, depth + 1)?;
-                if !l.unpacked.is_empty() {
-                    return None;
+                    let layout = self.describe(ty, work, depth + 1)?;
+                    if !layout.unpacked.is_empty() {
+                        return None;
+                    }
+                    if union {
+                        if out.bits != 0 && out.bits != layout.bits {
+                            return None;
+                        }
+                        out.bits = layout.bits;
+                    } else {
+                        out.bits = out.bits.checked_add(layout.bits)?
+                    }
+                    out.members.push(Field {
+                        name: name.into(),
+                        layout,
+                        lsb: None,
+                    });
                 }
-                widths.push(l.bits.checked_mul(names.split(',').count() as i64)?);
             }
-            let union = t.starts_with("union");
-            let bits = if union {
-                let first = *widths.first()?;
-                if widths.iter().any(|n| *n != first) {
-                    return None;
+            if !record {
+                let mut offset = 0;
+                for field in out.members.iter_mut().rev() {
+                    field.lsb = Some(offset);
+                    if !union {
+                        offset += field.layout.bits
+                    }
                 }
-                first
-            } else {
-                widths.into_iter().try_fold(0i64, i64::checked_add)?
-            };
-            return (bits > 0).then(|| {
-                shape(
-                    t.split_whitespace().next().unwrap(),
-                    bits,
-                    t.starts_with("struct packed signed") || t.starts_with("union packed signed"),
-                )
-            });
+            }
+            return (out.bits > 0).then_some(out);
         }
         let base = t.split(['[', '(']).next()?.trim();
         let signed = base.split_whitespace().any(|x| {
@@ -195,12 +273,49 @@ impl Values {
             };
             return Some(shape("expression", bits, a.signed && b.signed));
         }
+        if let Some((base, member)) = expr.rsplit_once('.') {
+            if field_name(member.trim()) {
+                let ty = sub(base)?;
+                if !ty.unpacked.is_empty() {
+                    return None;
+                }
+                let field = key(member.trim(), self.vhdl);
+                return ty
+                    .members
+                    .into_iter()
+                    .find(|f| f.name == field)
+                    .map(|f| f.layout);
+            }
+        }
+        if !self.vhdl {
+            for call in ["$signed", "$unsigned", "signed'", "unsigned'"] {
+                if let Some(arg) = expr
+                    .strip_prefix(call)
+                    .and_then(|s| s.trim().strip_prefix('('))
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    let a = sub(arg)?;
+                    return a
+                        .unpacked
+                        .is_empty()
+                        .then(|| shape("cast", a.bits, matches!(call, "$signed" | "signed'")));
+                }
+            }
+            if let Some((ty, arg)) = expr.split_once("'(") {
+                let arg = arg.strip_suffix(')')?;
+                if let Ok(bits) = ty.parse::<i64>() {
+                    let sign = sub(arg)?.signed;
+                    return (bits > 0).then(|| shape("cast", bits, sign));
+                }
+                return self.layout(ty);
+            }
+        }
         if let Some(s) = expr.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
             return sub(s);
         }
         if let Some(s) = expr.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-            let bits = s
-                .split(',')
+            let bits = split_outer(s, ',')?
+                .into_iter()
                 .try_fold(0i64, |sum, x| sum.checked_add(sub(x)?.bits))?;
             return Some(shape("concat", bits, false));
         }
@@ -248,5 +363,42 @@ mod tests {
             Some(9)
         );
         assert_eq!(v.layout("array (0 to 3) of bit").unwrap().unpacked, [4]);
+    }
+}
+
+#[cfg(test)]
+mod members {
+    use super::*;
+    #[test]
+    fn fields_offsets_aliases_and_identity() {
+        let mut v = Values::default();
+        v.aliases.insert(
+            "pair_t".into(),
+            "struct packed {logic [2:0] a,b; logic valid;}".into(),
+        );
+        let l = v
+            .layout("struct packed {pair_t p; union packed {int a; logic [31:0] b;} u;}")
+            .unwrap();
+        assert_eq!(l.bits, 39);
+        assert_eq!(l.members[0].lsb, Some(32));
+        assert_eq!(l.members[1].layout.members[0].lsb, Some(0));
+        let mut table = TypeTable::default();
+        assert_eq!(table.intern(&l), table.intern(&l));
+        let vars = BTreeMap::from([("x".into(), l)]);
+        assert_eq!(v.infer("x.p.b", &vars).unwrap().bits, 3);
+        assert!(v.infer("$signed(x.p.a)", &vars).unwrap().signed);
+        assert!(v.infer("x.p.unknown", &vars).is_none());
+        assert!(v.layout("struct packed {bit a,a;}").is_none());
+        assert!(v.layout("union packed {int a; bit b;}").is_none());
+        v.vhdl = true;
+        let record = v
+            .layout("record A,b: bit; data: unsigned(3 downto 0); end record")
+            .unwrap();
+        assert_eq!(
+            v.infer("R.DATA", &BTreeMap::from([("r".into(), record)]))
+                .unwrap()
+                .bits,
+            4
+        );
     }
 }

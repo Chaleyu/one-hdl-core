@@ -1,4 +1,6 @@
 //! Explicit read-only comparison. Never replace native symbols or authorize edits.
+mod packages;
+mod packed;
 use super::*;
 use crate::tools;
 use hdl_tools::{
@@ -44,6 +46,7 @@ pub struct Evidence {
     dependencies: BTreeSet<String>,
     compiler: hdl_tools::Report,
     import_error: Option<String>,
+    detail_error: Option<String>,
     #[serde(flatten)]
     comparison: Comparison,
 }
@@ -137,14 +140,7 @@ impl Comparison {
                 continue;
             }
             for (name, value) in &external.values {
-                let local = inst.values.get(name);
-                self.record(
-                    "parameter",
-                    json!([path, name]),
-                    json!(local),
-                    json!(value),
-                    local.zip(value.as_ref()).map(|(l, v)| l == v),
-                );
+                self.parameter(inst, name, value);
             }
             for (name, ty) in &external.types {
                 let local = inst.types.get(name);
@@ -156,6 +152,9 @@ impl Comparison {
                     }
                 });
                 self.record("type", json!([path, name]), json!(local), json!(ty), equal);
+                if let Some(shape) = ty {
+                    self.fields(&format!("{path}.{name}"), local, shape);
+                }
             }
             for (name, ty) in &inst.types {
                 if !external.types.contains_key(name) {
@@ -436,7 +435,7 @@ impl Report {
                 comparison.instances(self, facts, &positions);
                 comparison.symbols(self, facts, &positions);
             } else {
-                comparison.units(self, tool, &capture.units);
+                comparison.packages(self, tool, &capture);
             }
             if comparison.mismatched > 0 {
                 "mismatch"
@@ -463,6 +462,7 @@ impl Report {
             version: capture.version,
             dependencies: capture.dependencies,
             import_error: capture.error,
+            detail_error: capture.detail_error,
             comparison,
         })
     }
@@ -497,7 +497,7 @@ impl Backend {
                 .map_err(|e| Error::invalid_params(e.to_string()))?
         };
         before
-            .check_snapshot(&self.design(query).await?)
+            .check_snapshot(self.design(query).await?.as_ref())
             .map_err(|e| Error::invalid_params(e.to_string()))?;
         Ok(evidence)
     }

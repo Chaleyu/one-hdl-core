@@ -2,6 +2,7 @@
 use super::*;
 use std::{collections::BTreeSet, time::Instant};
 
+pub mod packages;
 pub mod slang;
 
 #[derive(Default)]
@@ -11,7 +12,10 @@ pub struct Capture {
     pub dependencies: BTreeSet<String>,
     pub units: Vec<UnitName>,
     pub slang: Option<slang::Facts>,
-    libraries: BTreeSet<String>,
+    vhdl_files: std::collections::BTreeMap<String, Vec<String>>,
+    pub entities: Vec<packages::Entity>,
+    pub schedules: Vec<packages::Schedule>,
+    pub detail_error: Option<String>,
 }
 
 pub struct UnitName {
@@ -51,13 +55,16 @@ pub async fn run(
             }
             plan.args.splice(..0, args.into_iter().map(PathBuf::from));
         }
-        Tool::Ghdl => capture.libraries.extend(
-            input
-                .sources
-                .iter()
-                .map(|s| s.library_name().to_ascii_lowercase()),
-        ),
-        Tool::Bsc => {}
+        Tool::Ghdl => {
+            for source in &input.sources {
+                capture
+                    .vhdl_files
+                    .entry(source.library_name().to_ascii_lowercase())
+                    .or_default()
+                    .push(source.path.clone());
+            }
+        }
+        Tool::Bsc => plan.args.push("-show-schedule".into()),
         _ => return Err(invalid("Expected slang, ghdl or bsc")),
     }
     let mut report = run_inputs(tool, sources, plan, Some(&mut capture)).await?;
@@ -137,7 +144,7 @@ impl Capture {
             }
             Tool::Ghdl => {
                 let mut listing = initial_report(Tool::Ghdl, &[]);
-                for lib in &self.libraries {
+                for lib in self.vhdl_files.keys() {
                     let args = [
                         "--dir",
                         "--std=08",
@@ -172,9 +179,14 @@ impl Capture {
                         });
                     }
                 }
+                if self.units.iter().any(|u| u.kind == "entity") {
+                    if let Err(e) = self.interfaces(program, dir, start).await {
+                        self.detail_error = Some(e.to_string());
+                    }
+                }
             }
             Tool::Bsc => {
-                for entry in fs::read_dir(out)? {
+                for entry in fs::read_dir(&out)? {
                     let entry = entry?;
                     let path = entry.path();
                     if path.extension().is_some_and(|e| e == "bo")
@@ -190,6 +202,9 @@ impl Capture {
                     }
                 }
                 self.units.sort_by(|a, b| a.name.cmp(&b.name));
+                if let Err(e) = self.schedules(&out) {
+                    self.detail_error = Some(e.to_string());
+                }
             }
             _ => unreachable!(),
         }

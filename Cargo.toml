@@ -8,6 +8,7 @@ members = [
     "crates/hdl-tcl",
     "crates/hdl-project",
     "crates/hdl-tools",
+    "crates/hdl-value",
     "crates/hdl-elab",
     "crates/hdl-types",
     "crates/hdl-preprocessor",

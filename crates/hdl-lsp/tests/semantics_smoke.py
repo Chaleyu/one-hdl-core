@@ -97,6 +97,46 @@ def sv(root):
     assert any("recursive" in i for i in cli(root,None,"--design")["issues"])
 
 
+def packed_values(root):
+    source = root/"top.sv"
+    design = cli(root, None, "--design")
+    assert not design["elaboration"]["issues"], design
+    items = paths(design)
+    assert set(items) == {"top", "top.chosen.u"}
+    assert items["top"]["values"] == dict(CLEAN=11, F=10, FULL=65535, REDUCED=1,
+                                           SAFE=11, WIDTH=100, WIDE_N=100)
+    child = items["top.chosen.u"]
+    assert child["values"] == dict(M=1, N=100)
+    assert child["types"]["bus_data"]["bits"] == 100
+    if os.getenv("ONE_HDL_TEST_COMPILERS") == "1":
+        evidence = cli(root, None, "--compiler-evidence", "slang")
+        assert evidence["status"] == "matched" and not evidence["skipped"], evidence
+        packed = {tuple(c["key"]): c["compiler"] for c in evidence["checks"]
+                  if c["kind"] == "packedParameter"}
+        assert packed["top.chosen.u", "MASK"]["binary"] == "xz001011"
+        assert packed["top", "BIG"] == packed["top.chosen.u", "P"]
+        assert packed["top", "BIG"]["bits"] == 128
+        checked = {tuple(c["key"]) for c in evidence["checks"]
+                   if c["kind"] == "parameter" and c["status"] == "matched"}
+        assert {("top","F"), ("top","WIDE_N"), ("top.chosen.u","N")} <= checked
+    client = Client(BIN)
+    try:
+        uri = root.as_uri()
+        client.wait(client.send("initialize", dict(rootUri=uri, capabilities={})))
+        client.send("initialized", {}, False)
+        def current():
+            return client.wait(client.send("OneHDL/design", dict(rootUri=uri)))["result"]
+        assert current() == design
+        changed = source.read_text().replace("128'h1 << 100", "128'h1 << 99")
+        client.send("textDocument/didOpen", dict(textDocument=dict(
+            uri=source.as_uri(), languageId="systemverilog", version=1, text=changed)), False)
+        assert set(paths(current())) == {"top"}
+        client.send("textDocument/didClose",dict(textDocument=dict(uri=source.as_uri())),False)
+        assert current() == design
+    finally:
+        client.close()
+
+
 def main():
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
@@ -110,6 +150,7 @@ def main():
                            cwd=vhdl,check=True,timeout=60)
             subprocess.run([os.environ.get("ONE_HDL_BSC","bsc"),"-u","-sim","Example.bsv"],
                            cwd=bsv,check=True,timeout=60)
+        packed_values(Path(shutil.copytree(ROOT/"fixtures/semantics-values",root/"packed")))
         sv(system)
         view = cli(vhdl,None,"--design")
         assert not view["issues"] and not view["elaboration"]["issues"]
@@ -128,7 +169,7 @@ def main():
         module child; endmodule"""
         file = cases/"only.sv"
         file.write_text(text)
-        assert set(paths(cli(cases,None,"--design")))=={"top","top.a"}
+        assert set(paths(cli(cases,None,"--design")))=={"top","top.genblk1.a"}
         file.write_text("module a; localparam X=Y,Y=X; endmodule")
         assert any("cyclic" in s for s in cli(cases,None,"--design")["elaboration"]["issues"])
         file.write_text("module a; b u(); endmodule module b; a v(); endmodule")

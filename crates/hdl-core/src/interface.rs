@@ -28,7 +28,8 @@ pub struct Contract {
     pub parameters: Vec<Formal>,
     pub ports: Vec<Formal>,
     pub aliases: BTreeMap<String, String>,
-    pub constants: BTreeMap<String, String>,
+    pub constants: BTreeMap<String, hdl_types::Constant>,
+    pub functions: BTreeMap<String, hdl_types::sv::Function>,
 }
 
 #[derive(Default)]
@@ -174,6 +175,7 @@ impl Check {
 impl Contract {
     pub fn locals(&self, env: &mut Values) {
         env.aliases.extend(self.aliases.clone());
+        env.sv.functions.extend(self.functions.clone());
         env.resolve_constants(&self.constants);
     }
     pub fn defaults(&self) -> Values {
@@ -183,8 +185,8 @@ impl Contract {
         };
         self.locals(&mut env);
         for p in &self.parameters {
-            if let Some(value) = p.default.as_ref().and_then(|s| env.eval(s)) {
-                env.names.insert(key(&p.name, self.vhdl), value);
+            if let Some(expr) = &p.default {
+                env.bind(key(&p.name, self.vhdl), &p.ty, expr, None);
             }
         }
         self.locals(&mut env);
@@ -240,10 +242,10 @@ impl Call {
             let name = normalize(&p.name);
             let a = params.get(&name).filter(|a| !is_open(a, self.vhdl));
             let range = a.map_or(site, |a| a.range);
-            let value = if let Some(a) = a {
-                caller.eval(&a.expression)
+            let bound = if let Some(a) = a {
+                env.bind(name.clone(), &p.ty, &a.expression, Some(caller))
             } else if let Some(default) = &p.default {
-                env.eval(default)
+                env.bind(name.clone(), &p.ty, default, None)
             } else {
                 check.issue(
                     "missing-parameter",
@@ -252,7 +254,10 @@ impl Call {
                 );
                 continue;
             };
-            if let Some(n) = value {
+            if bound {
+                let Some(&n) = env.names.get(&name) else {
+                    continue;
+                };
                 let ty = p.ty.to_ascii_lowercase();
                 if (ty == "positive" && n <= 0)
                     || (ty == "natural" && n < 0)
@@ -264,7 +269,6 @@ impl Call {
                         format!("{} cannot accept {n} as {}", p.name, p.ty),
                     );
                 }
-                env.names.insert(name, n);
             } else if a.is_some_and(|a| {
                 integer_type(p)
                     && ((a.expression.starts_with('"') && a.expression.ends_with('"'))
@@ -321,9 +325,9 @@ impl Call {
                 if !unmatched.contains_key(&p.name) {
                     continue;
                 }
-                if let Some(value) = p.default.as_ref().and_then(|s| target_env.eval(s)) {
-                    target_env.names.insert(p.name.clone(), value);
-                } else if p.default.is_none() {
+                if let Some(expr) = &p.default {
+                    target_env.bind(p.name.clone(), &p.ty, expr, None);
+                } else {
                     check.issue(
                         "missing-parameter",
                         site,

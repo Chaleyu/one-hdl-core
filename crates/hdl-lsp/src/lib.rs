@@ -105,6 +105,7 @@ impl Mode {
 
 #[derive(Clone)]
 struct Backend {
+    designs: Arc<design::Cache>,
     client: Client,
     publications: Arc<tokio::sync::Mutex<publish::State>>,
     on_save: Arc<std::sync::OnceLock<bool>>,
@@ -992,6 +993,7 @@ pub async fn serve(mode: Mode) {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
     let (service, socket) = LspService::build(move |client| Backend {
+        designs: Default::default(),
         mode,
         publications: Default::default(),
         on_save: Default::default(),

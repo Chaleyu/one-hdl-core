@@ -13,7 +13,7 @@ path = "src/main.rs"
 hdl-project = { path = "../hdl-project" }
 tower-lsp = "0.20"
 tokio = { version = "1", features = ["full"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 hdl-bsv = { path = "../hdl-bsv" }
 hdl-scala = { path = "../hdl-scala" }
@@ -28,3 +28,6 @@ hdl-types = { path = "../hdl-types" }
 hdl-preprocessor = { path = "../hdl-preprocessor" }
 hdl-semantic = { path = "../hdl-semantic" }
 hdl-trace = { path = "../hdl-trace" }
+
+[dev-dependencies]
+tempfile = { version = "3", default-features = false }

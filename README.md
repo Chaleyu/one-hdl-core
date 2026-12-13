@@ -276,26 +276,48 @@ advertises `OneHDLElaboration`, `OneHDLTypes`, `OneHDLPreprocessor` and
   for BVI verification. SV and VHDL static if, case and bounded loop
   branches use the caller's values. Inspect `elaboration.issues` for
   unresolved constants, cycles, ambiguous architectures and limits.
-  The evaluator uses checked, bounded integers. Four-state arithmetic,
-  arbitrary precision, recursive specialization and arbitrary constant
-  functions require a compiler.
+  A structural cycle in `cycles` may terminate during static expansion.
+  A recursive branch stops on a repeated ancestor `specializationId`
+  or at the depth limit of 64. Siblings may share a specialization.
+  Paths include implicit SV `genblkN` names and constant instance array
+  indices. Signal tracing stops at `instance-array-port` where a port
+  connection would require distributing bits across array elements.
+  See [SV constant evaluation](#sv-constant-evaluation) for packed values
+  and projection limits. VHDL retains its checked integer evaluator.
 * `elaboration.typeDiagnostics` records potential truncation, extension,
   signedness changes and array shape differences in simple assignments.
   Layouts contain element or packed `bits`, `signed` and `unpacked` lengths.
+  Ordered `members` carry nested layouts and, for packed SV fields, an
+  `lsb` offset. An instance's `typeIds` index `elaboration.typeCatalog`
+  by structural layout. Both type and specialization IDs are local to
+  the current report. The existing inline `types` remain available.
   Unknown layouts are omitted. These findings are advisory and do not
   control the interface check exit code.
 * `preprocessing` lists each SV source's inactive lines, transitive include
   indices and macro use/definition locations. Columns are zero-based UTF-16.
   Only headers available in the selected project snapshot can be read.
-  Header macros and file-level declarations are supported. Arbitrary
-  statement splicing, token pasting and stringification are unsupported.
+  Macro calls support defaults, nested arguments, token pasting and
+  macro-quoted strings. Each entry in `expansions` retains the original
+  and expanded column ranges. Its `frames` record nested calls, parent
+  indices, definition sites, paste counts and stringification counts.
+  A substituted argument may have no unique output range. Calls must
+  fit on one physical line. Headers support macros and file-level
+  declarations. Arbitrary statement splicing remains unsupported.
   On preprocessing errors the original text is retained for structural
   recovery. Check `issues` before relying on any recovered result.
 * `semantics.scopes`, `symbols` and `references` are indexed within one
   snapshot. Use a symbol's scope to find its source. References preserve
   all candidates on ambiguous lookup. Resolution covers lexical names,
-  package imports and structural instance targets. It does not implement
-  overload resolution, full inheritance or arbitrary hierarchical paths.
+  package imports, structural instance targets and simple field chains
+  on SV typedefs and VHDL records. VHDL function lookup uses arity and
+  known types of simple positional arguments. Unknown arguments can
+  leave multiple candidates. Indexed member chains, full inheritance
+  and general overload conversions remain outside this analysis.
+
+Run `python3 crates/hdl-lsp/tests/advanced_smoke.py` after building the
+debug binaries. Set `ONE_HDL_TEST_COMPILERS=1` to also compile the type
+examples with Slang and GHDL and compare recursive instance paths with
+Slang's AST.
 
 Use repeatable `--define NAME=VALUE` to override the active design's SV
 macros. By default each source begins with project defines. Use
@@ -315,6 +337,38 @@ The [protocol test](crates/hdl-lsp/tests/semantics_smoke.py) exercises all
 three fixtures. Set `ONE_HDL_TEST_COMPILERS=1` to additionally compile them
 using Slang, GHDL and BSC on PATH or their absolute-path overrides.
 
+### SV constant evaluation
+
+[hdl-value](crates/hdl-value) stores packed integers with independent X and
+Z masks. [hdl-elab](crates/hdl-elab/src/sv) propagates expression widths
+before evaluating arithmetic, comparisons, shifts, reductions, conditionals,
+concatenations, repetitions and constant selects. Explicit casts, signed
+extension, assignment truncation and two-state conversion apply at the
+declared boundary. The default unsized decimal mode is signed 32-bit.
+Use sized literals for wide constants. The implementation limits a value to
+65,536 bits, expression text to 8 KiB and nesting to 40, with additional
+work limits for exponentiation, function calls and expansion.
+
+The [packed fixture](fixtures/semantics-values/top.sv) passes a 128-bit value
+and an X/Z mask into a child. Its bus is 100 bits wide. The schema 1
+`values` map exposes only known SV integers in the JavaScript safe range.
+Other packed values remain available for local evaluation and comparison
+in `packedParameter` evidence rows. The independent Slang test below
+checks 310 expressions for bit patterns, widths and signedness.
+
+Supported queries include `$clog2`, `$bits`, `$signed`, `$unsigned`,
+`$isunknown`, `$countones` and range queries on flat descending zero-based
+vectors. `$bits` accepts primitive packed types. Module-local automatic
+functions with one return expression and matching explicit `int` or
+`integer` inputs and result are supported. Use a compiler for arbitrary
+bounds, procedural bodies, recursion, overloads and full elaboration.
+
+```sh
+cargo test --locked -p hdl-value -p hdl-elab -p hdl-types
+# With Slang on PATH or ONE_HDL_SLANG pointing to its executable
+cargo test --locked -p hdl-elab --test sv slang_differential -- --ignored --nocapture
+```
+
 ## Compiler evidence (M22)
 
 Run explicitly in a trusted project with a local compiler. For example,
@@ -325,6 +379,7 @@ from the repository root after building the binaries, run
 (cd fixtures/semantics-vhdl && ../../target/debug/one-hdl-lsp --compiler-evidence ghdl)
 (cd fixtures/semantics-bsv && ../../target/debug/one-hdl-lsp --compiler-evidence bsc)
 ONE_HDL_TEST_COMPILERS=1 python3 crates/hdl-lsp/tests/evidence_smoke.py
+ONE_HDL_TEST_COMPILERS=1 python3 crates/hdl-lsp/tests/differential_smoke.py
 ```
 
 The CLI accepts the same design selection flags as `--design`. Slang receives
@@ -335,9 +390,9 @@ paths do not request these exports.
 
 | Tool | `coverage` | Compared against Core |
 | --- | --- | --- |
-| Slang | `elaboratedAst` | Instance paths and definition sites, integer parameters, packed widths, available signedness, unpacked dimensions, declarations and named-value bindings |
-| GHDL | `libraryUnits` | Analyzed libraries, entities, packages and architectures with owning entity from `--dir` |
-| BSC | `compiledPackages` | Package names from nonempty `.bo` artifacts created by this run |
+| Slang | `elaboratedAst` | Instances, four-state parameters, packed fields, widths, available signedness, unpacked dimensions, declarations, member and loop variable bindings |
+| GHDL | `libraryUnits` | Library units from `--dir` plus generic and port declarations from `--file-to-xml` |
+| BSC | `compiledPackages` | Compiled packages, synthesized modules, scheduled method and rule names |
 
 The unified server advertises `OneHDLCompilerEvidence: 1`. Set
 `ONE_HDL_LSP_TOOLS=slang,ghdl,bsc` in the launching environment to allow
@@ -365,17 +420,60 @@ first 20,000 rows are retained with `truncated` indicating any omission.
 Counters include all comparisons. See `limitations` for skipped items
 without a row, and `importError` for artifact errors.
 
+* Slang's `packedParameter` compares exact bits, including X/Z, width and
+  signedness. Above 512 bits the report displays the SHA-256 of the binary
+  digits. The comparison uses the full value. For plain decimal integers
+  with missing type signedness, `parameter` and `parameterWidth` report
+  the known facts. `field` rows compare declaration order, name, width,
+  offset and available signedness. A loop variable handle can refer to a
+  unique direct genvar declaration within its own generate block.
+* GHDL uses only entities from the staged files of the requested library.
+  Each `generic` or `port` key names the library, entity and zero-based slot.
+  Checks cover names, base type marks, directions and simple integer
+  defaults. Constraints and elaborated generic overrides remain outside
+  this comparison. The XML limit is 4 MiB and 150,000 nodes per library.
+* BSC uses `-show-schedule` for modules already selected for synthesis.
+  `scheduledModule`, `method` and `rule` rows require a matching schedule
+  and nonempty elaboration artifact. The total schedule limit is 4 MiB.
+  Renamed or inlined entries without an unambiguous declaration stay
+  unknown. This checks names only, without evaluating scheduling predicates.
+  Optional GHDL or BSC export failures populate `detailError` and retain
+  independently verified library units or packages.
+
 - `matched` (exit 0) applies only to the stated coverage.
 - `mismatch` (exit 1) means at least one definite discrepancy.
 - `partial` (exit 2) includes unknown comparisons or insufficient evidence.
   The SV fixture exercises this case with Slang 12.2.0. It omits signedness
-  on packed structs and two loop references lack a resolvable declaration.
+  on packed structs. The recursive fixture matches both genvar references.
 - `blocked` (exit 2) means compilation or import failed. Invalid arguments
   or stale input also exit 2 and report an error without a comparison.
 
 These read-only comparisons do not authorize edits, change symbol
 resolution or publish diagnostics. Native tools require trusted inputs.
 Temporary staging does not sandbox compiler execution.
+
+### Differential tests and semantic cache
+
+The [compiler matrix](crates/hdl-lsp/tests/differential_smoke.py) uses
+portable fixtures by default. With real compilers enabled, it reports
+versions, matched counts by kind and skipped counts for each fixture.
+Set `ONE_HDL_SLANG_VERSIONS`, `ONE_HDL_GHDL_VERSIONS` or
+`ONE_HDL_BSC_VERSIONS` to a list of local executables separated by the
+platform path separator to run multiple builds. Each build must meet the
+fixture's minimum coverage and produce zero definite mismatches.
+
+The LSP server keeps one immutable native design report. Every query
+still resolves project inputs and hashes disk and editor text. The key
+includes the root, editor path, project configuration and revision, XPR,
+macro and compilation unit settings, BSV RTL baseline and open versions.
+A changed key triggers a full rebuild. CLI queries and external compiler
+results bypass the cache. Evidence and trace requests recheck the snapshot
+before returning. The local benchmark measures 51 builds of 129 instances
+per mode, including input reads, excluding JSON transport and compilation.
+
+```sh
+cargo test --locked --release -p hdl-lsp --lib semantic_cache_benchmark -- --ignored --nocapture
+```
 
 ## Signal tracing (M23)
 

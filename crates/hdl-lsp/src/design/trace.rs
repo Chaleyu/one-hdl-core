@@ -246,7 +246,7 @@ impl Backend {
                 .map_err(|e| Error::invalid_params(e.to_string()))?
         };
         before
-            .check_snapshot(&self.design(query).await?)
+            .check_snapshot(self.design(query).await?.as_ref())
             .map_err(|e| Error::invalid_params(e.to_string()))?;
         Ok(result)
     }

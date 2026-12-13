@@ -14,7 +14,15 @@ pub struct Instance {
     pub node: usize,
     pub edge: Option<usize>,
     pub values: hdl_elab::Env,
+    #[serde(rename = "specializationId")]
+    pub specialization_id: usize,
+    #[serde(skip)]
+    pub constants: std::sync::Arc<hdl_elab::sv::Constants>,
+    #[serde(skip)]
+    pub array_element: bool,
     pub types: BTreeMap<String, Layout>,
+    #[serde(rename = "typeIds")]
+    pub type_ids: BTreeMap<String, hdl_types::TypeId>,
     // A generate label is not an instance. Use the actual elaboration parent.
     #[serde(skip)]
     pub parent: Option<usize>,

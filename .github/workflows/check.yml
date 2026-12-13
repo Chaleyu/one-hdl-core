@@ -36,7 +36,9 @@ jobs:
       - run: python crates/hdl-lsp/tests/design_smoke.py
       - run: python crates/hdl-lsp/tests/interfaces_smoke.py
       - run: python crates/hdl-lsp/tests/semantics_smoke.py
+      - run: python crates/hdl-lsp/tests/advanced_smoke.py
       - run: python crates/hdl-lsp/tests/evidence_smoke.py
+      - run: python crates/hdl-lsp/tests/differential_smoke.py
       - run: python crates/hdl-lsp/tests/trace_smoke.py
       - run: python crates/hdl-lsp/tests/project_smoke.py
       - run: python crates/hdl-lsp/tests/structure_smoke.py

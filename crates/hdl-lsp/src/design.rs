@@ -1,6 +1,8 @@
 //! Read-only mixed-language design queries over immutable editor and disk snapshots.
+mod cache;
 pub(crate) mod evidence;
 mod interfaces;
+pub(super) use cache::Cache;
 pub(crate) mod semantic;
 pub(crate) mod trace;
 use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
@@ -70,6 +72,7 @@ fn uri(path: &Path) -> io::Result<Url> {
 
 #[derive(Default)]
 struct Context {
+    cache: Option<Arc<Cache>>,
     defines: Vec<String>,
     single_unit: bool,
     roots: Vec<PathBuf>,
@@ -115,6 +118,7 @@ pub fn inspect_configured_design(
             ..Context::default()
         },
     )
+    .map(|r| Arc::into_inner(r).expect("Uncached CLI report"))
 }
 
 fn build(
@@ -123,7 +127,7 @@ fn build(
     xpr: Option<PathBuf>,
     target: &str,
     ctx: Context,
-) -> io::Result<Report> {
+) -> io::Result<Arc<Report>> {
     let xpr = match xpr {
         Some(p) => Some(root.join(p)),
         None => vivado::discover(root)?,
@@ -223,6 +227,28 @@ fn build(
         index.hashes.push(format!("{:x}", Sha256::digest(text)));
         files.push(text.to_owned());
     }
+    let input_digest = format!("{:x}", disk.finalize());
+    let snapshot_digest = format!("{:x}", live.finalize());
+    // Always resolve project inputs and hash disk and overlays before a hit.
+    // Project revision, origins and issues are visible even if the text is unchanged.
+    let key = if let Some(cache) = &ctx.cache {
+        let bytes = serde_json::to_vec(&(
+            root,
+            editor,
+            &xpr,
+            &input,
+            &input_digest,
+            &snapshot_digest,
+            &open_versions,
+        ))?;
+        let key = Sha256::digest(bytes).into();
+        if let Some(report) = cache.get(key) {
+            return Ok(report);
+        }
+        Some((cache, key))
+    } else {
+        None
+    };
     let members: BTreeMap<_, _> = paths
         .iter()
         .enumerate()
@@ -333,7 +359,7 @@ fn build(
         && input.issues.is_empty()
         && graph.cycles.is_empty()
         && graph.edges.iter().all(|e| e.state == "resolved");
-    Ok(Report {
+    let report = Arc::new(Report {
         files,
         source_issues,
         root_uri: uri(editor)?,
@@ -346,11 +372,15 @@ fn build(
         bsv_defines,
         source_uris,
         open_versions,
-        input_digest: format!("{:x}", disk.finalize()),
-        snapshot_digest: format!("{:x}", live.finalize()),
+        input_digest,
+        snapshot_digest,
         hierarchy: graph,
         completeness: if complete { "complete" } else { "partial" },
-    })
+    });
+    if let Some((cache, key)) = key {
+        cache.put(key, report.clone());
+    }
+    Ok(report)
 }
 
 fn node(source: usize, kind: &'static str, name: &str, selection: Range, range: Range) -> Node {
@@ -470,7 +500,7 @@ fn add_bsv(
 }
 
 impl Backend {
-    pub(super) async fn design(&self, q: Query) -> Result<Report> {
+    pub(super) async fn design(&self, q: Query) -> Result<Arc<Report>> {
         if self.mode != Mode::Unified {
             return Err(Error::method_not_found());
         }
@@ -484,6 +514,7 @@ impl Backend {
             .ok_or_else(|| Error::invalid_params("Unregistered root"))?;
         let editor = project.editor_root(&root).to_owned();
         let mut ctx = Context {
+            cache: Some(self.designs.clone()),
             defines: q.defines,
             single_unit: q.single_unit,
             roots: project.roots.clone(),

@@ -28,12 +28,27 @@ pub struct Shape {
     pub bits: i64,
     pub signed: Option<bool>,
     pub unpacked: Vec<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Field {
+    pub name: String,
+    pub lsb: Option<i64>,
+    pub shape: Shape,
+}
+
+pub struct Parameter {
+    pub number: Option<i64>,
+    pub literal: Option<String>,
+    pub shape: Option<Shape>,
 }
 
 pub struct Instance {
     pub module: String,
     pub definition: Option<Site>,
-    pub values: BTreeMap<String, Option<i64>>,
+    pub values: BTreeMap<String, Parameter>,
     pub types: BTreeMap<String, Option<Shape>>,
 }
 
@@ -100,6 +115,7 @@ fn shape(x: &Value, ids: &Addresses<'_>, budget: &mut usize, depth: u8) -> Optio
             bits,
             signed,
             unpacked: vec![],
+            fields: vec![],
         })
     };
     match kind(x) {
@@ -135,19 +151,41 @@ fn shape(x: &Value, ids: &Addresses<'_>, budget: &mut usize, depth: u8) -> Optio
             }
             Some(inner)
         }
-        "PackedStructType" => {
+        "EnumType" => shape(&x["baseType"], ids, budget, depth + 1),
+        "PackedStructType" | "PackedUnionType" => {
+            let mut fields = vec![];
             let mut bits = 0i64;
             for field in members(x) {
                 let s = shape(&field["type"], ids, budget, depth + 1)?;
                 if !s.unpacked.is_empty() {
                     return None;
                 }
-                bits = bits.checked_add(s.bits)?;
+                if name(field).is_empty() || kind(field) != "Field" {
+                    return None;
+                }
+                if kind(x) == "PackedUnionType" {
+                    if bits != 0 && bits != s.bits {
+                        return None;
+                    }
+                    bits = s.bits;
+                } else {
+                    bits = bits.checked_add(s.bits)?;
+                }
+                fields.push(Field {
+                    name: name(field).into(),
+                    lsb: field["bitOffset"].as_i64(),
+                    shape: s,
+                });
             }
             if bits == 0 {
                 return None;
             }
-            simple(bits, x["isSigned"].as_bool())
+            Some(Shape {
+                bits,
+                signed: x["isSigned"].as_bool(),
+                unpacked: vec![],
+                fields,
+            })
         }
         _ => None,
     }
@@ -158,7 +196,7 @@ fn index<'a>(v: &'a Value, ids: &mut Addresses<'a>, refs: &mut Vec<&'a Value>) {
         if let Some(id) = v["addr"].as_u64() {
             ids.insert(id, v);
         }
-        if kind(v) == "NamedValue" {
+        if matches!(kind(v), "NamedValue" | "MemberAccess") {
             refs.push(v);
         }
         for value in map.values() {
@@ -180,6 +218,7 @@ fn symbol(x: &Value, reference: Option<Site>) -> Option<Symbol> {
         },
         "Parameter" => "parameter",
         "Genvar" => "iterator",
+        "Field" => "field",
         "TypeAlias" => "type",
         "Package" => "package",
         "Variable" | "Net" => "signal",
@@ -256,6 +295,84 @@ impl Facts {
             }
         }
     }
+    fn instance(
+        &mut self,
+        x: &Value,
+        path: String,
+        ids: &Addresses<'_>,
+        nets: &Nets,
+        nested: bool,
+    ) -> io::Result<()> {
+        // Only concrete bodies are safe to traverse. Never follow shared or cyclic handles.
+        let body = &x["body"];
+        if kind(body) != "InstanceBody" || name(body).is_empty() {
+            return Err(invalid("Invalid Slang instance"));
+        }
+
+        let mut inst = Instance {
+            module: name(body).into(),
+            definition: site(body, false),
+            values: BTreeMap::new(),
+            types: BTreeMap::new(),
+        };
+        for item in members(body) {
+            match kind(item) {
+                "Parameter" => {
+                    inst.values.insert(
+                        name(item).into(),
+                        Parameter {
+                            number: number(&item["value"]),
+                            literal: item["value"]
+                                .as_str()
+                                .filter(|s| s.len() <= 131072)
+                                .map(str::to_owned),
+                            shape: shape(&item["type"], ids, &mut 1024, 0),
+                        },
+                    );
+                }
+                "Port" | "Variable" | "Net" if !name(item).is_empty() => {
+                    inst.types
+                        .insert(name(item).into(), shape(&item["type"], ids, &mut 1024, 0));
+                }
+                _ => {}
+            }
+        }
+        if self.instances.insert(path.clone(), inst).is_some() {
+            return Err(invalid("Duplicate Slang instance path"));
+        }
+        if nested {
+            self.connections(x, &path, nets);
+        }
+        self.walk(body, &path, ids, &Nets::new(body, &path))?;
+
+        Ok(())
+    }
+
+    fn array(&mut self, x: &Value, path: &str, ids: &Addresses<'_>, nets: &Nets) -> io::Result<()> {
+        let bounds = x["range"]
+            .as_str()
+            .and_then(|s| s.strip_prefix('[')?.strip_suffix(']')?.split_once(':'))
+            .and_then(|(l, r)| Some((l.parse::<i64>().ok()?, r.parse::<i64>().ok()?)));
+        let Some((l, r)) = bounds else {
+            return Err(invalid("Invalid Slang instance range"));
+        };
+        let items = members(x);
+        if path.len() > 4096 || items.is_empty() || l.abs_diff(r) != items.len() as u64 - 1 {
+            return Err(invalid("Inconsistent Slang instance array"));
+        }
+        // Slang serializes array elements in increasing numeric index order.
+        for (offset, item) in items.iter().enumerate() {
+            let index = l.min(r) + offset as i64;
+            let path = format!("{path}[{index}]");
+            match kind(item) {
+                "InstanceArray" => self.array(item, &path, ids, nets)?,
+                "Instance" => self.instance(item, path, ids, nets, true)?,
+                _ => return Err(invalid("Invalid Slang array element")),
+            }
+        }
+        Ok(())
+    }
+
     fn walk(
         &mut self,
         scope: &Value,
@@ -269,41 +386,13 @@ impl Facts {
         for x in members(scope) {
             match kind(x) {
                 "Instance" => {
-                    // --disable-instance-caching requires a concrete body. Never
-                    // follow cyclic or shared body handles from malformed exports.
-                    let body = &x["body"];
-                    if kind(body) != "InstanceBody" || name(body).is_empty() || name(x).is_empty() {
-                        return Err(invalid("Invalid Slang instance"));
+                    if name(x).is_empty() {
+                        return Err(invalid("Unnamed Slang instance"));
                     }
-                    let path = join(prefix, name(x));
-                    let mut inst = Instance {
-                        module: name(body).into(),
-                        definition: site(body, false),
-                        values: BTreeMap::new(),
-                        types: BTreeMap::new(),
-                    };
-                    for item in members(body) {
-                        match kind(item) {
-                            "Parameter" => {
-                                inst.values
-                                    .insert(name(item).into(), number(&item["value"]));
-                            }
-                            "Port" | "Variable" | "Net" if !name(item).is_empty() => {
-                                inst.types.insert(
-                                    name(item).into(),
-                                    shape(&item["type"], ids, &mut 1024, 0),
-                                );
-                            }
-                            _ => {}
-                        }
-                    }
-                    if self.instances.insert(path.clone(), inst).is_some() {
-                        return Err(invalid("Duplicate Slang instance path"));
-                    }
-                    if !prefix.is_empty() {
-                        self.connections(x, &path, nets);
-                    }
-                    self.walk(body, &path, ids, &Nets::new(body, &path))?;
+                    self.instance(x, join(prefix, name(x)), ids, nets, !prefix.is_empty())?;
+                }
+                "InstanceArray" if !name(x).is_empty() => {
+                    self.array(x, &join(prefix, name(x)), ids, nets)?;
                 }
                 "Net" if !x["initializer"].is_null() => {
                     let to = x["addr"].as_u64().and_then(|id| nets.0.get(&id));
@@ -373,6 +462,34 @@ pub fn parse(bytes: &[u8]) -> io::Result<Facts> {
     let mut ids = Addresses::new();
     let mut refs = Vec::new();
     index(&root, &mut ids, &mut refs);
+    // Slang may give a loop's synthetic evaluator a different address
+    // from the Genvar declaration. Only alias a unique direct child.
+    let mut aliases = HashMap::new();
+    for block in ids.values().filter(|b| kind(b) == "GenerateBlockArray") {
+        let Some((handle, label)) = block["loopVariable"]
+            .as_str()
+            .and_then(|s| s.split_once(' '))
+        else {
+            continue;
+        };
+        let Ok(handle) = handle.parse::<u64>() else {
+            continue;
+        };
+        let mut vars = members(block)
+            .iter()
+            .filter(|m| kind(m) == "Genvar" && name(m) == label);
+        if let (Some(var), None) = (vars.next(), vars.next()) {
+            aliases
+                .entry(handle)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(var));
+        }
+    }
+    for (handle, target) in aliases {
+        if let Some(var) = target {
+            ids.entry(handle).or_insert(var);
+        }
+    }
     facts.walk(design, "", &ids, &Nets::default())?;
     for x in ids.values() {
         if kind(x) == "Instance" && site(x, false) == site(&x["body"], false) {
@@ -383,8 +500,35 @@ pub fn parse(bytes: &[u8]) -> io::Result<Facts> {
         }
     }
     for x in refs {
-        let binding =
-            resolve(&x["symbol"], &ids).and_then(|target| symbol(target, Some(site(x, true)?)));
+        let binding = if kind(x) == "MemberAccess" {
+            // The start is the base object. The exclusive end identifies the selected field.
+            resolve(&x["member"], &ids).and_then(|target| {
+                let field = name(target);
+                if kind(target) != "Field"
+                    || !field
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+                {
+                    return None;
+                }
+                let at = Site {
+                    file: x["source_file_end"]
+                        .as_str()?
+                        .replace('\\', "/")
+                        .trim_start_matches("./")
+                        .into(),
+                    line: u32::try_from(x["source_line_end"].as_u64()?)
+                        .ok()?
+                        .checked_sub(1)?,
+                    column: u32::try_from(x["source_column_end"].as_u64()?)
+                        .ok()?
+                        .checked_sub(1 + field.len() as u32)?,
+                };
+                symbol(target, Some(at))
+            })
+        } else {
+            resolve(&x["symbol"], &ids).and_then(|target| symbol(target, Some(site(x, true)?)))
+        };
         if let Some(s) = binding {
             facts.symbols.insert(s);
         } else {
@@ -435,6 +579,23 @@ mod tests {
         let facts = parse(&serde_json::to_vec(&root).unwrap()).unwrap();
         assert_eq!(facts.instances.len(), 2);
         assert_eq!(facts.instances["top.g[7].u"].module, "slave");
+    }
+
+    #[test]
+    fn instance_array_range_must_match_exported_members() {
+        let child =
+            json!({"kind":"Instance","name":"","body":{"kind":"InstanceBody","name":"leaf"}});
+        let mut array =
+            json!({"kind":"InstanceArray","name":"lanes","range":"[2:1]","members":[child,child]});
+        let export = |a: &Value| {
+            serde_json::to_vec(&json!({"definitions":[],"design":{"kind":"Root","members":[a]}}))
+                .unwrap()
+        };
+        let facts = parse(&export(&array)).unwrap();
+        assert_eq!(facts.instances["lanes[1]"].module, "leaf");
+        assert_eq!(facts.instances["lanes[2]"].module, "leaf");
+        array["range"] = json!("[4:1]");
+        assert!(parse(&export(&array)).is_err());
     }
 
     #[test]

@@ -87,7 +87,7 @@ def server(root, env, enabled, mutate=False):
 
 
 def package_checks(env):
-    for name, tool, coverage, count in [("semantics-vhdl", "ghdl", "libraryUnits", 4),
+    for name, tool, coverage, count in [("semantics-vhdl", "ghdl", "libraryUnits", 6),
                                          ("semantics-bsv", "bsc", "compiledPackages", 1)]:
         report = cli(ROOT/"fixtures"/name, env, "--compiler-evidence", tool)
         assert report["version"] and report["coverage"] == coverage

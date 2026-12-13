@@ -1,6 +1,7 @@
 use super::{child, children};
 use hdl_core::Source;
 use hdl_elab::generate::Gate;
+use std::collections::BTreeMap;
 use tree_sitter::Node;
 
 fn loop_gate(s: &Source, n: Node, label: String) -> Option<Gate> {
@@ -52,16 +53,32 @@ fn loop_gate(s: &Source, n: Node, label: String) -> Option<Gate> {
     })
 }
 
-fn one(s: &Source, n: Node, branch: Node, out: &mut Vec<Gate>) -> Option<()> {
+fn one(
+    s: &Source,
+    n: Node,
+    branch: Node,
+    out: &mut Vec<Gate>,
+    numbers: &BTreeMap<usize, usize>,
+) -> Option<()> {
     let label = || {
         child(n, "label_declaration")
             .and_then(|x| x.named_child(0))
             .map(|v| s.slice(v).to_owned())
     };
+    let implicit = || {
+        let owner = match n.kind() {
+            "if_generate_construct" => n.parent()?,
+            "case_generate_item" => n.parent()?.parent()?,
+            "loop_generate_construct" => n,
+            _ => return None,
+        };
+        numbers.get(&owner.id()).map(|i| format!("genblk{i}"))
+    };
     let block = || {
         branch
             .child_by_field_name("name")
             .map(|v| s.slice(v).to_owned())
+            .or_else(implicit)
     };
     match n.kind() {
         "loop_generate_construct" | "for_generate_statement" => {
@@ -89,7 +106,7 @@ fn one(s: &Source, n: Node, branch: Node, out: &mut Vec<Gate>) -> Option<()> {
             for item in children(n).filter(|x| x.kind() == "case_generate_item") {
                 let choices: Vec<_> = children(item)
                     .filter(|c| c.kind() == "constant_expression")
-                    .map(|c| format!("({test})==({})", s.slice(c)))
+                    .map(|c| format!("({test})===({})", s.slice(c)))
                     .collect();
                 if item == branch && !choices.is_empty() {
                     out.push(Gate::Test(choices.join("||"), true));
@@ -146,13 +163,13 @@ fn one(s: &Source, n: Node, branch: Node, out: &mut Vec<Gate>) -> Option<()> {
     Some(())
 }
 
-pub fn collect(s: &Source, mut node: Node) -> Vec<Gate> {
+pub fn collect(s: &Source, mut node: Node, numbers: &BTreeMap<usize, usize>) -> Vec<Gate> {
     let mut out = vec![];
     while let Some(n) = node.parent() {
         if matches!(n.kind(), "module_declaration" | "architecture_definition") {
             break;
         }
-        if one(s, n, node, &mut out).is_none() {
+        if one(s, n, node, &mut out, numbers).is_none() {
             out.push(Gate::Unsupported);
         }
         node = n;

@@ -2,7 +2,7 @@
 //! re-reading files or flattening distinct instances of the same definition.
 use super::*;
 use hdl_core::interface::Check;
-use hdl_elab::{generate::branches, key};
+use hdl_elab::{generate::branches_with, key};
 use hdl_project::hierarchy::Hierarchy;
 use hdl_semantic::Model;
 
@@ -239,11 +239,12 @@ impl Builder<'_> {
             self.spend(1)?;
             let (lhs, rhs, _) = &s.facts.assignments[drive.assignment];
             let site = (s.source, drive.range);
-            let active = branches(
+            let active = branches_with(
                 &drive.gates,
                 &inst.values,
                 s.language == "vhdl",
                 &mut self.generate,
+                &inst.constants,
             );
             if active.as_ref().is_ok_and(Vec::is_empty) {
                 continue;
@@ -286,6 +287,8 @@ impl Builder<'_> {
             .unwrap_or_default();
         let reason = if child.is_none() {
             Some("unresolved-instance")
+        } else if child.is_some_and(|i| self.instances[i].array_element) {
+            Some("instance-array-port")
         } else if target.is_none() || e.kind == "component" {
             Some("unsupported-interface")
         } else if call.incomplete || !check.issues.is_empty() {
