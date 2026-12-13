@@ -31,6 +31,7 @@ python3 crates/hdl-lsp/tests/design_smoke.py
 python3 crates/hdl-lsp/tests/interfaces_smoke.py
 python3 crates/hdl-lsp/tests/semantics_smoke.py
 python3 crates/hdl-lsp/tests/evidence_smoke.py
+python3 crates/hdl-lsp/tests/trace_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -375,6 +376,90 @@ without a row, and `importError` for artifact errors.
 These read-only comparisons do not authorize edits, change symbol
 resolution or publish diagnostics. Native tools require trusted inputs.
 Temporary staging does not sandbox compiler execution.
+
+## Signal tracing (M23)
+
+The [hdl-trace engine](crates/hdl-trace) builds an on-demand directed graph
+from the active design. Build the binaries, then try the [trace fixture](fixtures/trace).
+
+```sh
+cd fixtures/trace
+../../target/debug/one-hdl-lsp --signal-trace top.mid
+../../target/debug/one-hdl-lsp --signal-drivers 'top.taps[1].probe.din'
+../../target/debug/one-hdl-lsp --signal-loads top.mid --max-depth 1
+../../target/debug/one-hdl-lsp --signal-trace top.mid --verify-slang
+```
+
+Use an exact, unique `instance.path.signal` from the current elaboration.
+Quote generated names containing brackets. VHDL local names are folded to
+lowercase. All three commands accept the same project and preprocessor
+options as `--design`. The default depth is 24 (allowed 1–128) and the
+default link budget is 500 (allowed 1–4096). Set `--max-depth` and
+`--max-links` to override them. The third command intentionally returns
+a partial trace and exit 2.
+
+| CLI | Unified LSP request | Reachable signals |
+| --- | --- | --- |
+| `--signal-trace` | `OneHDL/signalTrace` | Both directions independently |
+| `--signal-drivers` | `OneHDL/signalDrivers` | Upstream only |
+| `--signal-loads` | `OneHDL/signalLoads` | Downstream only |
+
+The server advertises `OneHDLSignalTrace: 1`. First obtain a design with
+`OneHDL/design`. Pass the same `rootUri`, `xpr`, `target`, `defines` and
+`singleUnit` options, the required `snapshotDigest`, an optional
+`inputDigest`, and `signal`. Optional fields are `maxDepth`, `maxLinks`
+and `verifySlang`. For example, substitute values from the active project
+in this request body.
+
+```json
+{
+  "rootUri": "file:///workspace/trace",
+  "snapshotDigest": "<from OneHDL/design>",
+  "signal": "top.mid",
+  "maxDepth": 24,
+  "maxLinks": 500,
+  "verifySlang": false
+}
+```
+
+Schema 1 returns the snapshot identity, open versions, `sourceUris` and
+the following graph data.
+
+- `nodes` carries concrete paths, declaration ranges, directions and
+  available widths. `instance` indexes `elaboration.instances`, and
+  `symbol` when present indexes `semantics.symbols` in that same design.
+- `links` always point from driver to load, including upstream queries.
+  The `source` index and UTF-16 `range` locate the port map or assignment.
+  `drivers` and `loads` list transitive paths excluding the query signal.
+- `cycleDetected` describes the returned subgraph. `multipleDrivers`
+  identifies visited nodes with several incoming connections in the full
+  graph. Neither flag is a compiler diagnostic. `truncated` indicates a
+  search limit. `stops` records explicit open ports and unresolved boundaries.
+
+The first version follows whole named signals through direct SV port
+connections, continuous assignments, net initializers, VHDL direct entity
+maps and simple concurrent assignments. It distinguishes repeated instances
+and named generate branches. Procedural assignments, slices, operators,
+wildcards, bidirectional ports and ambiguous bindings can stop a path.
+Generate-local nets, component binding, BSV scheduling and general
+expression dataflow are outside this scope. A complete result applies
+only to supported structural connections.
+
+Slang verification is opt-in for trusted SV projects. The server host must
+also allow `slang` in `ONE_HDL_LSP_TOOLS`. The [M22 compiler run](#compiler-evidence-m22)
+uses the same snapshot including unsaved text. Slang's own connections,
+net initializers and continuous assignments are resolved from export-local
+symbol IDs. The comparison checks module definition sites and distinct
+`[from, to, kind]` triples in the expanded directions. The report separates
+`coreOnly`, `slangOnly`, `differentDefinitions` and unknowns. An incomplete
+export can make verification partial. A discrepancy leaves the Core graph
+intact. Stale requests and changes during analysis invalidate the response.
+
+Exit 0 indicates `complete`, 1 a verified `mismatch` and 2 a `partial` or
+`blocked` result. Invalid inputs and stale snapshots exit 2 without a graph.
+Run `ONE_HDL_TEST_COMPILERS=1 python3 crates/hdl-lsp/tests/trace_smoke.py`
+from the repository root to include live Slang comparisons. Editor integration
+is deferred to M23.7.
 
 ## External tools (development)
 

@@ -24,6 +24,8 @@ pub(super) struct Index {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    #[serde(skip)]
+    pub(super) trace: hdl_trace::Wiring,
     pub(super) elaboration: instances::Elaboration,
     pub interface_status: &'static str,
     interface_checks: Vec<Checked>,
@@ -460,6 +462,9 @@ impl Index {
         } else {
             "matched"
         };
+        summary.trace.calls = self.calls;
+        summary.trace.contracts = self.contracts;
+        summary.trace.sites = self.sites;
         Ok(summary)
     }
 }

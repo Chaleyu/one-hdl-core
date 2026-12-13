@@ -1,4 +1,5 @@
 use hdl_tools::{Status, Tool, TOOLS};
+use hdl_trace::{Direction, Limits};
 use std::{env, io, path::PathBuf};
 
 fn run_tool(project: bool) -> io::Result<i32> {
@@ -37,7 +38,14 @@ fn run_tool(project: bool) -> io::Result<i32> {
 
 fn main() {
     match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
-        Some(mode @ ("--design" | "--check-interfaces" | "--compiler-evidence")) => {
+        Some(
+            mode @ ("--design"
+            | "--check-interfaces"
+            | "--compiler-evidence"
+            | "--signal-trace"
+            | "--signal-drivers"
+            | "--signal-loads"),
+        ) => {
             let mut args = env::args().skip(2);
             let evidence = if mode == "--compiler-evidence" {
                 match args.next().as_deref() {
@@ -52,20 +60,49 @@ fn main() {
             } else {
                 None
             };
+            let trace = match mode {
+                "--signal-trace" => Some(Direction::Both),
+                "--signal-drivers" => Some(Direction::Drivers),
+                "--signal-loads" => Some(Direction::Loads),
+                _ => None,
+            }
+            .map(|direction| {
+                let Some(signal) = args.next().filter(|s| !s.starts_with('-')) else {
+                    eprintln!("Expected instance.signal path");
+                    std::process::exit(2)
+                };
+                (direction, signal)
+            });
+            let mut verify_slang = false;
+            let mut limits = Limits::default();
             let mut target = "design".to_owned();
             let mut xpr = None;
             let mut defines = vec![];
             let mut single_unit = false;
             while let Some(flag) = args.next() {
+                if flag == "--verify-slang" && trace.is_some() {
+                    verify_slang = true;
+                    continue;
+                }
                 if flag == "--single-unit" {
                     single_unit = true;
                     continue;
                 }
                 match (flag.as_str(), args.next()) {
+                    ("--max-depth", Some(value)) if trace.is_some() => {
+                        limits.max_depth = value.parse().unwrap_or(0)
+                    }
+                    ("--max-links", Some(value)) if trace.is_some() => {
+                        limits.max_links = value.parse().unwrap_or(0)
+                    }
                     ("--define", Some(value)) => defines.push(value),
                     ("--target", Some(value)) => target = value,
                     ("--xpr", Some(value)) => xpr = Some(PathBuf::from(value)),
                     _ => {
+                        if trace.is_some() {
+                            eprintln!("Usage: {mode} instance.signal [--max-depth N] [--max-links N] [--verify-slang] [design options]");
+                            std::process::exit(2);
+                        }
                         eprintln!("Usage: --design|--check-interfaces|--compiler-evidence <id> [--xpr path] [--target design|simulation] [--define NAME=VALUE] [--single-unit]");
                         std::process::exit(2);
                     }
@@ -82,6 +119,24 @@ fn main() {
                     )
                 };
                 let report = inspect()?;
+                if let Some((direction, signal)) = trace {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    let result = runtime.block_on(report.signal_trace(
+                        &signal,
+                        direction,
+                        limits,
+                        verify_slang,
+                    ))?;
+                    report.check_snapshot(&inspect()?)?;
+                    println!("{}", serde_json::to_string(&result)?);
+                    std::process::exit(match result.status {
+                        "complete" => 0,
+                        "mismatch" => 1,
+                        _ => 2,
+                    });
+                }
                 if let Some(tool) = evidence {
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()

@@ -299,9 +299,9 @@ impl Comparison {
 }
 
 // Slang uses one-based byte coordinates. Its importer already removed the base.
-struct Positions<'a>(BTreeMap<&'a str, (usize, Vec<&'a str>)>);
+pub(super) struct Positions<'a>(BTreeMap<&'a str, (usize, Vec<&'a str>)>);
 impl Positions<'_> {
-    fn get(&self, site: &Site) -> Option<(usize, Position)> {
+    pub(super) fn get(&self, site: &Site) -> Option<(usize, Position)> {
         let (id, lines) = self.0.get(site.file.as_str())?;
         let prefix = lines.get(site.line as usize)?.get(..site.column as usize)?;
         Some((
@@ -309,6 +309,15 @@ impl Positions<'_> {
             Position::new(site.line, prefix.encode_utf16().count() as u32),
         ))
     }
+}
+
+pub(super) struct Collection<'a> {
+    pub compiler: hdl_tools::Report,
+    pub capture: evidence::Capture,
+    pub positions: Positions<'a>,
+    project: ProjectInput,
+    single_unit: bool,
+    pub analysis_issues: Vec<String>,
 }
 
 impl Report {
@@ -327,7 +336,7 @@ impl Report {
         Ok(())
     }
 
-    pub async fn compiler_evidence(&self, tool: Tool) -> io::Result<Evidence> {
+    pub(super) async fn collect_compiler(&self, tool: Tool) -> io::Result<Collection<'_>> {
         let mut project = self.input.for_family(tool.family());
         if tool == Tool::Bsc {
             project.defines.clone_from(&self.bsv_defines);
@@ -389,6 +398,25 @@ impl Report {
         let single_unit = tool == Tool::Slang && self.single_unit;
         let (compiler, capture) =
             evidence::run(tool, &project, sources, default_lib, single_unit).await?;
+        Ok(Collection {
+            compiler,
+            capture,
+            positions: Positions(files),
+            project,
+            single_unit,
+            analysis_issues,
+        })
+    }
+
+    pub async fn compiler_evidence(&self, tool: Tool) -> io::Result<Evidence> {
+        let Collection {
+            compiler,
+            capture,
+            positions,
+            project,
+            single_unit,
+            analysis_issues,
+        } = self.collect_compiler(tool).await?;
         let mut comparison = Comparison::default();
         let coverage = match tool {
             Tool::Slang => "elaboratedAst",
@@ -405,7 +433,6 @@ impl Report {
                 comparison.skipped += analysis_issues.len();
             }
             if let Some(facts) = &capture.slang {
-                let positions = Positions(files);
                 comparison.instances(self, facts, &positions);
                 comparison.symbols(self, facts, &positions);
             } else {

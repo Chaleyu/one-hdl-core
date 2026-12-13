@@ -1,0 +1,16 @@
+[package]
+name = "hdl-trace"
+description = "Bounded, instance-aware HDL signal connectivity queries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hdl-core = { path = "../hdl-core" }
+hdl-elab = { path = "../hdl-elab" }
+hdl-project = { path = "../hdl-project" }
+hdl-semantic = { path = "../hdl-semantic" }
+hdl-types = { path = "../hdl-types" }
+lsp-types = "0.94.1"
+serde = { version = "1", features = ["derive"] }

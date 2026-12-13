@@ -131,6 +131,15 @@ impl Check {
         bound
     }
 
+    /// Use the same name, slot and duplicate rules for interface and trace queries.
+    pub fn port_bindings<'a>(
+        &mut self,
+        decl: &Contract,
+        call: &'a Call,
+    ) -> BTreeMap<String, &'a Actual> {
+        self.bind(&decl.ports, &call.ports, decl.vhdl, false)
+    }
+
     pub fn compare_width(
         &mut self,
         range: Range,
@@ -221,7 +230,7 @@ impl Call {
             return check;
         }
         let params = check.bind(&decl.parameters, &self.parameters, folded, true);
-        let ports = check.bind(&decl.ports, &self.ports, folded, false);
+        let ports = check.port_bindings(decl, self);
         let mut env = Values {
             vhdl: decl.vhdl,
             ..Values::default()

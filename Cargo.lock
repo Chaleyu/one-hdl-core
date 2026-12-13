@@ -325,6 +325,7 @@ dependencies = [
  "hdl-semantic",
  "hdl-tcl",
  "hdl-tools",
+ "hdl-trace",
  "hdl-types",
  "hdl-verilog",
  "hdl-vhdl",
@@ -397,6 +398,19 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "hdl-trace"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "hdl-elab",
+ "hdl-project",
+ "hdl-semantic",
+ "hdl-types",
+ "lsp-types",
+ "serde",
 ]
 
 [[package]]

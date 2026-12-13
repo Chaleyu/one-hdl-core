@@ -36,6 +36,7 @@ pub struct Scope {
 
 #[derive(Default)]
 pub struct Facts {
+    pub drives: Vec<Drive>,
     pub aliases: BTreeMap<String, String>,
     pub constants: BTreeMap<String, String>,
     pub signals: BTreeMap<String, String>,
@@ -47,6 +48,15 @@ impl Facts {
         env.aliases.extend(self.aliases.clone());
         env.resolve_constants(&self.constants)
     }
+}
+
+/// Keep the CST assignment class and generate conditions. Procedural
+/// assignments are trace boundaries, never unconditional connectivity.
+pub struct Drive {
+    pub assignment: usize,
+    pub range: Range,
+    pub continuous: bool,
+    pub gates: Vec<Gate>,
 }
 
 #[derive(Serialize)]
@@ -76,6 +86,8 @@ pub struct Model {
     pub references: Vec<Reference>,
     #[serde(skip)]
     pub gates: BTreeMap<(usize, Position), Vec<Gate>>,
+    #[serde(skip)]
+    pub call_scopes: BTreeMap<(usize, Position), usize>,
     #[serde(skip)]
     pub units: BTreeMap<(usize, Position), usize>,
     #[serde(skip)]
@@ -302,6 +314,7 @@ impl Model {
                         n.child_by_field_name("instance_type")
                     };
                     if let Some(pos) = pos {
+                        self.call_scopes.insert((id, src.range(pos).start), scope);
                         self.gates
                             .insert((id, src.range(pos).start), gates::collect(src, n));
                     }
@@ -341,6 +354,21 @@ impl Model {
                         ));
                     }
                 }
+                "net_decl_assignment" if src.slice(n).contains('=') => {
+                    if let (Some(lhs), Some(rhs)) = (n.named_child(0), child(n, "expression")) {
+                        s.facts.drives.push(Drive {
+                            assignment: s.facts.assignments.len(),
+                            range: src.range(n),
+                            continuous: !n.has_error(),
+                            gates: gates::collect(src, n),
+                        });
+                        s.facts.assignments.push((
+                            src.slice(lhs).into(),
+                            src.slice(rhs).into(),
+                            src.range(rhs),
+                        ));
+                    }
+                }
                 "concurrent_simple_signal_assignment"
                 | "net_assignment"
                 | "operator_assignment"
@@ -348,6 +376,15 @@ impl Model {
                 | "simple_waveform_assignment" => {
                     if let (Some(a), Some(b)) = (n.named_child(0), children(n).last()) {
                         if a != b {
+                            s.facts.drives.push(Drive {
+                                assignment: s.facts.assignments.len(),
+                                range: src.range(n),
+                                continuous: matches!(
+                                    k,
+                                    "net_assignment" | "concurrent_simple_signal_assignment"
+                                ) && !n.has_error(),
+                                gates: gates::collect(src, n),
+                            });
                             s.facts.assignments.push((
                                 src.slice(a).into(),
                                 src.slice(b).trim_end_matches(';').into(),

@@ -2,6 +2,7 @@
 pub(crate) mod evidence;
 mod interfaces;
 pub(crate) mod semantic;
+pub(crate) mod trace;
 use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
 use hdl_core::Document;
 use hdl_project::{

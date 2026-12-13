@@ -43,6 +43,8 @@ pub struct Facts {
     pub symbols: std::collections::BTreeSet<Symbol>,
     pub skipped: usize,
     pub unresolved: usize,
+    pub links: std::collections::BTreeSet<(String, String, &'static str)>,
+    pub opaque_links: usize,
 }
 
 fn site(x: &Value, reference: bool) -> Option<Site> {
@@ -205,8 +207,62 @@ fn join(prefix: &str, name: &str) -> String {
     }
 }
 
+// Resolve expression symbols against the enclosing instance's own declared
+// nets. A matching spelling in another scope is not a connection.
+#[derive(Default)]
+struct Nets(HashMap<u64, String>);
+
+impl Nets {
+    fn new(body: &Value, path: &str) -> Self {
+        Self(
+            members(body)
+                .iter()
+                .filter(|m| matches!(kind(m), "Variable" | "Net" | "Port") && !name(m).is_empty())
+                .filter_map(|m| Some((m["addr"].as_u64()?, join(path, name(m)))))
+                .collect(),
+        )
+    }
+    fn get(&self, expr: &Value) -> Option<&str> {
+        if kind(expr) != "NamedValue" {
+            return None;
+        }
+        let (id, _) = expr["symbol"].as_str()?.split_once(' ')?;
+        self.0.get(&id.parse::<u64>().ok()?).map(String::as_str)
+    }
+}
+
 impl Facts {
-    fn walk(&mut self, scope: &Value, prefix: &str, ids: &Addresses<'_>) -> io::Result<()> {
+    fn connections(&mut self, x: &Value, path: &str, parent: &Nets) {
+        for c in x["connections"].as_array().into_iter().flatten() {
+            let port = &c["port"];
+            let expr = &c["expr"];
+            if expr.is_null() || kind(expr) == "EmptyArgument" {
+                continue;
+            }
+            let pin = join(path, name(port));
+            let edge = match port["direction"].as_str() {
+                Some("In") => parent
+                    .get(expr)
+                    .map(|actual| (actual.to_owned(), pin, "port")),
+                Some("Out") if kind(expr) == "Assignment" => parent
+                    .get(&expr["left"])
+                    .map(|actual| (pin, actual.to_owned(), "port")),
+                _ => None,
+            };
+            if let Some(edge) = edge {
+                self.links.insert(edge);
+            } else {
+                self.opaque_links += 1;
+            }
+        }
+    }
+    fn walk(
+        &mut self,
+        scope: &Value,
+        prefix: &str,
+        ids: &Addresses<'_>,
+        nets: &Nets,
+    ) -> io::Result<()> {
         if prefix.len() > 4096 || self.instances.len() > 100_000 {
             return Err(invalid("Slang hierarchy too large"));
         }
@@ -244,7 +300,27 @@ impl Facts {
                     if self.instances.insert(path.clone(), inst).is_some() {
                         return Err(invalid("Duplicate Slang instance path"));
                     }
-                    self.walk(body, &path, ids)?;
+                    if !prefix.is_empty() {
+                        self.connections(x, &path, nets);
+                    }
+                    self.walk(body, &path, ids, &Nets::new(body, &path))?;
+                }
+                "Net" if !x["initializer"].is_null() => {
+                    let to = x["addr"].as_u64().and_then(|id| nets.0.get(&id));
+                    if let (Some(from), Some(to)) = (nets.get(&x["initializer"]), to) {
+                        self.links.insert((from.to_owned(), to.clone(), "assign"));
+                    } else {
+                        self.opaque_links += 1;
+                    }
+                }
+                "ContinuousAssign" => {
+                    let a = &x["assignment"];
+                    if let (Some(from), Some(to)) = (nets.get(&a["right"]), nets.get(&a["left"])) {
+                        self.links
+                            .insert((from.to_owned(), to.to_owned(), "assign"));
+                    } else {
+                        self.opaque_links += 1;
+                    }
                 }
                 "GenerateBlockArray" if !name(x).is_empty() => {
                     let var = x["loopVariable"]
@@ -263,12 +339,17 @@ impl Facts {
                             self.skipped += 1;
                             continue;
                         };
-                        self.walk(block, &format!("{}[{index}]", join(prefix, name(x))), ids)?;
+                        self.walk(
+                            block,
+                            &format!("{}[{index}]", join(prefix, name(x))),
+                            ids,
+                            nets,
+                        )?;
                     }
                 }
                 "GenerateBlock" if x["isUninstantiated"] == true => {}
                 "GenerateBlock" if !name(x).is_empty() => {
-                    self.walk(x, &join(prefix, name(x)), ids)?
+                    self.walk(x, &join(prefix, name(x)), ids, nets)?
                 }
                 "InstanceArray" | "GenerateBlock" | "GenerateBlockArray" => self.skipped += 1,
                 _ => {}
@@ -292,7 +373,7 @@ pub fn parse(bytes: &[u8]) -> io::Result<Facts> {
     let mut ids = Addresses::new();
     let mut refs = Vec::new();
     index(&root, &mut ids, &mut refs);
-    facts.walk(design, "", &ids)?;
+    facts.walk(design, "", &ids, &Nets::default())?;
     for x in ids.values() {
         if kind(x) == "Instance" && site(x, false) == site(&x["body"], false) {
             continue;

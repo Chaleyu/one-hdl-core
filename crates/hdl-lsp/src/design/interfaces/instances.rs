@@ -2,7 +2,8 @@
 use super::*;
 use hdl_elab::generate::branches;
 use hdl_semantic::Model;
-use hdl_types::{key, Layout};
+use hdl_trace::Instance;
+use hdl_types::key;
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -10,14 +11,6 @@ pub(in crate::design) struct Elaboration {
     pub instances: Vec<Instance>,
     pub issues: Vec<String>,
     type_diagnostics: Vec<Conversion>,
-}
-#[derive(Serialize)]
-pub(in crate::design) struct Instance {
-    pub(in crate::design) path: String,
-    pub(in crate::design) node: usize,
-    edge: Option<usize>,
-    pub(in crate::design) values: hdl_elab::Env,
-    pub(in crate::design) types: BTreeMap<String, Layout>,
 }
 #[derive(Serialize)]
 struct Conversion {
@@ -30,6 +23,7 @@ struct Conversion {
 }
 
 struct Task {
+    parent: Option<usize>,
     node: usize,
     edge: Option<usize>,
     path: String,
@@ -136,6 +130,8 @@ impl Elaboration {
         }
         self.instances.push(Instance {
             node: t.node,
+            parent: t.parent,
+            architecture: t.architecture,
             path: t.path.clone(),
             edge: t.edge,
             values: t.env.names.clone(),
@@ -213,6 +209,7 @@ impl Index {
         for &id in roots.iter().rev() {
             work.push(Task {
                 node: id,
+                parent: None,
                 edge: None,
                 path: g.nodes[id].name.clone(),
                 env: self
@@ -278,6 +275,7 @@ impl Index {
                         .push(format!("{}: unresolved or cyclic constant {k}", t.path));
                 }
             }
+            let parent_id = summary.elaboration.instances.len();
             summary.elaboration.describe(&t, self, model, &scopes);
             let parent = self.contracts.get(&t.node);
             let signals = self.signals.get(&from).map_or(&[][..], Vec::as_slice);
@@ -309,6 +307,7 @@ impl Index {
                         return Err(invalid("Instance expansion limit"));
                     }
                     let Some(dest) = e.child() else {
+                        summary.trace.unresolved.push((parent_id, i));
                         let mut check = Check::default();
                         check.unknown(e.range, format!("{} target {}", e.state, e.target));
                         summary.at(&path, Some(i), e.source, check);
@@ -369,6 +368,7 @@ impl Index {
                     }
                     work.push(Task {
                         node: child,
+                        parent: Some(parent_id),
                         edge: Some(i),
                         path,
                         env,

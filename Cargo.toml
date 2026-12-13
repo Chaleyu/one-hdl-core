@@ -12,6 +12,7 @@ members = [
     "crates/hdl-types",
     "crates/hdl-preprocessor",
     "crates/hdl-semantic",
+    "crates/hdl-trace",
     "crates/hdl-lsp",
     "grammars/tree-sitter-bsv",
 ]

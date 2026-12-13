@@ -27,3 +27,4 @@ hdl-elab = { path = "../hdl-elab" }
 hdl-types = { path = "../hdl-types" }
 hdl-preprocessor = { path = "../hdl-preprocessor" }
 hdl-semantic = { path = "../hdl-semantic" }
+hdl-trace = { path = "../hdl-trace" }
