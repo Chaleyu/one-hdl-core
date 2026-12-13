@@ -29,6 +29,9 @@ jobs:
       - run: python crates/hdl-lsp/tests/editor_map_smoke.py
       - run: python crates/hdl-lsp/tests/vhdl_smoke.py
       - run: python crates/hdl-lsp/tests/tcl_smoke.py
+      - run: python crates/hdl-lsp/tests/tools_smoke.py
+      - run: python crates/hdl-lsp/tests/compile_smoke.py
+      - run: python crates/hdl-lsp/tests/diagnostics_smoke.py
       - run: python crates/hdl-lsp/tests/project_smoke.py
       - run: python crates/hdl-lsp/tests/structure_smoke.py
       - run: python crates/hdl-lsp/tests/graph_smoke.py

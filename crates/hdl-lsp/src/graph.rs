@@ -19,30 +19,8 @@ pub struct Query {
     pub changed: Vec<Url>,
 }
 
-#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Input {
-    pub schema: u32,
-    pub revision: u64,
-    pub target: String,
-    pub top: Option<String>,
-    pub sources: Vec<Unit>,
-    #[serde(default)]
-    pub defines: Vec<String>,
-    #[serde(default)]
-    pub include_dirs: Vec<String>,
-    #[serde(default)]
-    pub issues: Vec<String>,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
-pub struct Unit {
-    pub path: String,
-    pub language: String,
-    pub origin: String,
-    #[serde(default)]
-    pub library: String,
-}
+pub use hdl_tools::{ProjectInput as Input, Unit};
+pub type Disk = BTreeMap<Url, (String, std::sync::Arc<hdl_core::Document<Verilog>>)>;
 
 pub fn relative(root: &Path, path: &Path) -> String {
     path.strip_prefix(root)
@@ -63,20 +41,17 @@ struct Edge {
     state: &'static str,
 }
 
-fn include(
-    root: &Path,
-    paths: &BTreeMap<PathBuf, Url>,
-    dirs: &[String],
+pub fn include_paths<'a>(
+    root: &'a Path,
+    dirs: &'a [String],
     from: &Path,
-    name: &str,
-) -> Vec<Location> {
-    let Some(parent) = from.parent() else {
-        return vec![];
-    };
-    let mut seen = BTreeSet::new();
-    std::iter::once(parent.to_owned())
-        .chain(dirs.iter().map(|d| root.join(d)))
-        .filter_map(|dir| {
+    name: &'a str,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    from.parent()
+        .map(Path::to_owned)
+        .into_iter()
+        .chain(dirs.iter().map(move |d| root.join(d)))
+        .filter_map(move |dir| {
             let mut path = dir;
             for c in Path::new(name).components() {
                 match c {
@@ -88,10 +63,22 @@ fn include(
                     _ => return None,
                 }
             }
-            let uri = paths.get(&path)?;
-            seen.insert(uri)
-                .then(|| Location::new(uri.clone(), Range::default()))
+            Some(path)
         })
+}
+
+fn include(
+    root: &Path,
+    paths: &BTreeMap<PathBuf, Url>,
+    dirs: &[String],
+    from: &Path,
+    name: &str,
+) -> Vec<Location> {
+    let mut seen = BTreeSet::new();
+    include_paths(root, dirs, from, name)
+        .filter_map(|path| paths.get(&path))
+        .filter(|uri| seen.insert(*uri))
+        .map(|uri| Location::new(uri.clone(), Range::default()))
         .collect()
 }
 
@@ -202,29 +189,25 @@ impl Cache {
     }
 }
 
-pub fn report(
-    root: &Path,
-    input: &Input,
-    index: &Workspace<Verilog>,
-    changed: Vec<Url>,
-    disk: &BTreeMap<Url, String>,
-    cache: &mut Cache,
-) -> Value {
-    let mut issues = input.issues.clone();
-    let mut paths = BTreeMap::new();
-    let mut tests = BTreeMap::<Url, Vec<String>>::new();
-    let mut reasons = BTreeSet::new();
-    let mut hashes = BTreeMap::new();
-    let mut packages: BTreeMap<String, Vec<Location>> = BTreeMap::new();
-    let mut declarations = vec![];
-    let mut open = BTreeMap::new();
-    let mut hash = Sha256::new();
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    #[serde(skip)]
+    config: Vec<u8>,
+    pub input_digest: String,
+    pub snapshot_digest: String,
+    pub open_versions: BTreeMap<Url, i32>,
+    pub source_digests: BTreeMap<String, String>,
+}
+
+// Preserve the v1 disk identity. The second hash uses the exact editor bytes.
+pub fn identity(root: &Path, input: &Input, index: &Workspace<Verilog>, disk: &Disk) -> Identity {
     let units: Vec<_> = input
         .sources
         .iter()
         .map(|s| (&s.path, &s.language, &s.library))
         .collect();
-    let config = serde_json::to_vec(&(
+    let mut config = serde_json::to_vec(&(
         &input.target,
         &input.top,
         units,
@@ -232,7 +215,64 @@ pub fn report(
         &input.defines,
     ))
     .unwrap();
+    let libraries: Vec<_> = input
+        .sources
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.library_file.then_some(i))
+        .collect();
+    if !libraries.is_empty() {
+        config.extend(serde_json::to_vec(&libraries).unwrap());
+    }
+    let mut hash = Sha256::new();
     hash.update(&config);
+    let mut live = hash.clone();
+    let mut source_digests = BTreeMap::new();
+    let mut open_versions = BTreeMap::new();
+    for unit in &input.sources {
+        let Ok(uri) = Url::from_file_path(root.join(&unit.path)) else {
+            continue;
+        };
+        let Some(doc) = index.docs.get(&uri) else {
+            continue;
+        };
+        if let Some((sha, saved)) = disk.get(&uri) {
+            source_digests.insert(unit.path.clone(), sha.clone());
+            hash.update(sha);
+            if std::sync::Arc::ptr_eq(doc, saved) {
+                live.update(sha);
+                continue;
+            }
+        } else {
+            hash.update("missing");
+        }
+        live.update(format!("{:x}", Sha256::digest(doc.source().text())));
+        open_versions.insert(uri, doc.version());
+    }
+    Identity {
+        config,
+        input_digest: format!("{:x}", hash.finalize()),
+        snapshot_digest: format!("{:x}", live.finalize()),
+        open_versions,
+        source_digests,
+    }
+}
+
+pub fn report(
+    root: &Path,
+    input: &Input,
+    index: &Workspace<Verilog>,
+    changed: Vec<Url>,
+    disk: &Disk,
+    cache: &mut Cache,
+) -> Value {
+    let mut issues = input.issues.clone();
+    let mut paths = BTreeMap::new();
+    let mut tests = BTreeMap::<Url, Vec<String>>::new();
+    let mut reasons = BTreeSet::new();
+    let mut packages: BTreeMap<String, Vec<Location>> = BTreeMap::new();
+    let mut declarations = vec![];
+    let identity = identity(root, input, index, disk);
     let mut symbols = BTreeMap::<String, Vec<Location>>::new();
     for unit in &input.sources {
         let path = root.join(&unit.path);
@@ -250,9 +290,6 @@ pub fn report(
                     "tb" | "testbench" | "testbenches"
                 )
             });
-        if let Some(sha) = disk.get(&uri) {
-            hashes.insert(unit.path.clone(), sha);
-        }
         let text = doc.source().text();
         if [
             "uvm_",
@@ -273,10 +310,6 @@ pub fn report(
             reasons.insert("preprocessor");
         }
         paths.insert(path, uri.clone());
-        hash.update(disk.get(&uri).map(String::as_str).unwrap_or("missing"));
-        if doc.version() != 0 {
-            open.insert(uri.clone(), doc.version());
-        }
         if doc.source().has_errors() {
             issues.push(format!("Syntax errors in {}", unit.path));
         }
@@ -302,7 +335,7 @@ pub fn report(
             declarations.push(json!({"uri":uri,"kind":m.kind,"name":m.name,"selection":m.selection,"library":unit.library,"ports":m.ports,"parameters":m.parameters}));
         }
     }
-    cache.invalidate(config, symbols, index);
+    cache.invalidate(identity.config, symbols, index);
     let mut reverse: BTreeMap<Url, BTreeSet<Url>> = BTreeMap::new();
     let mut edges = vec![];
     let mut routes = BTreeMap::<String, BTreeSet<String>>::new();
@@ -436,8 +469,8 @@ pub fn report(
     cache.reverse = reverse;
     json!({"schema":crate::PROJECT_SCHEMA,"revision":input.revision,"rootUri":Url::from_file_path(root).unwrap(),
         "target":input.target,"top":input.top,"sources":input.sources,"includeDirs":input.include_dirs,
-        "defines":input.defines,"openVersions":open,"inputDigest":format!("{:x}",hash.finalize()),
+        "defines":input.defines,"openVersions":identity.open_versions,"inputDigest":identity.input_digest,"snapshotDigest":identity.snapshot_digest,
         "completeness":if issues.is_empty(){"complete"}else{"partial"},"issues":issues,
-        "sourceDigests":hashes,"referenceCandidates":references,"testImpact":impact,
+        "sourceDigests":identity.source_digests,"referenceCandidates":references,"testImpact":impact,
         "declarations":declarations,"edges":edges,"cyclic":cyclic,"affected":affected})
 }

@@ -1,15 +1,19 @@
 mod editor_map;
 pub use editor_map::record as record_source_map;
+mod compile;
 mod generate;
 mod graph;
 mod project;
+mod publish;
+pub use compile::{compile_project, ProjectReport};
 mod source_map;
+mod tools;
 const STRUCTURE_SCHEMA: u32 = 1;
 const PROJECT_SCHEMA: u32 = 1;
 
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({
-        "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
+        "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
         "OneHDLGenerate": 1, "OneHDLChisel": 1, "OneHDLSpinalHDL": 1,
         "OneHDLEditorMap": 1, "OneHDLSourceMap": 1, "OneHDLSpinalHDLSourceMap": 1
     })
@@ -21,17 +25,7 @@ pub fn inspect(
 ) -> std::io::Result<serde_json::Value> {
     use std::io::Error;
     let root = root.canonicalize()?;
-    let uri = Url::from_directory_path(&root).map_err(|_| Error::other("Invalid project root"))?;
-    let mut project = Project::new(&InitializeParams {
-        workspace_folders: Some(vec![WorkspaceFolder {
-            name: "project".into(),
-            uri,
-        }]),
-        ..Default::default()
-    });
-    project.index_scala = false;
-    project.index_vhdl = false;
-    project.index_tcl = false;
+    let (project, index) = disk_project(&root)?;
     let mut changes = vec![];
     for file in changed {
         let path = root.join(file).canonicalize()?;
@@ -40,15 +34,6 @@ pub fn inspect(
         }
         changes.push(Url::from_file_path(path).map_err(|_| Error::other("Invalid change path"))?);
     }
-    let mut index = Workspace::<Verilog>::default();
-    let (next, _) = project.scan(&Default::default());
-    project.apply(
-        next,
-        &mut index,
-        &mut Workspace::default(),
-        &mut Workspace::default(),
-        &mut Workspace::default(),
-    );
     let input = project
         .inputs
         .get(&root)
@@ -61,6 +46,31 @@ pub fn inspect(
         &project.digests(),
         &mut Default::default(),
     ))
+}
+
+fn disk_project(root: &std::path::Path) -> std::io::Result<(Project, Workspace<Verilog>)> {
+    use std::io::Error;
+    let uri = Url::from_directory_path(root).map_err(|_| Error::other("Invalid project root"))?;
+    let mut project = Project::new(&InitializeParams {
+        workspace_folders: Some(vec![WorkspaceFolder {
+            name: "project".into(),
+            uri,
+        }]),
+        ..Default::default()
+    });
+    project.index_scala = false;
+    project.index_vhdl = false;
+    project.index_tcl = false;
+    let mut index = Workspace::<Verilog>::default();
+    let (next, _) = project.scan(&Default::default());
+    project.apply(
+        next,
+        &mut index,
+        &mut Workspace::default(),
+        &mut Workspace::default(),
+        &mut Workspace::default(),
+    );
+    Ok((project, index))
 }
 
 mod sv;
@@ -94,6 +104,8 @@ impl Mode {
 #[derive(Clone)]
 struct Backend {
     client: Client,
+    publications: Arc<tokio::sync::Mutex<publish::State>>,
+    on_save: Arc<std::sync::OnceLock<bool>>,
     mode: Mode,
     versioned_edits: Arc<std::sync::OnceLock<bool>>,
     project: Arc<tokio::sync::Mutex<Project>>,
@@ -122,6 +134,9 @@ impl Backend {
                 return Err(tower_lsp::jsonrpc::Error::invalid_params(
                     "Unsupported or stale project input",
                 ));
+            }
+            if let Some(key) = self.sv_root(&q.root_uri) {
+                self.invalidate(&key).await;
             }
             let path = root.clone();
             let changed = q.changed.iter().cloned().collect();
@@ -152,8 +167,9 @@ impl Backend {
         let disk = project.digests();
         let snapshot = self.verilog.lock().unwrap().snapshot();
         tokio::task::spawn_blocking(move || {
+            let editor_root = project.editor_root(&root).to_owned();
             let cache = project.caches.entry(root.clone()).or_default();
-            graph::report(&root, &input, &snapshot, q.changed, &disk, cache)
+            graph::report(&editor_root, &input, &snapshot, q.changed, &disk, cache)
         })
         .await
         .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())
@@ -331,6 +347,12 @@ impl Backend {
             }
             workspace.insert(uri.clone(), doc);
         }
+        if A::DIALECT == <Verilog as hdl_core::Analysis>::DIALECT
+            && self.on_save.get() == Some(&true)
+        {
+            self.syntax(&uri, Some((version, diagnostics.clone())))
+                .await;
+        }
         self.client
             .publish_diagnostics(uri, diagnostics, Some(version))
             .await;
@@ -367,12 +389,26 @@ impl LanguageServer for Backend {
             *self.project.lock().await = Project::new(&params);
             self.refresh(vec![]).await;
         }
+        let save = self.mode == Mode::Unified
+            && self
+                .publications
+                .lock()
+                .await
+                .configure(params.initialization_options.as_ref());
+        let _ = self.on_save.set(save);
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 experimental: (self.mode == Mode::Unified).then(capabilities),
-                text_document_sync: Some(TextDocumentSyncCapability::Kind(
-                    TextDocumentSyncKind::INCREMENTAL,
-                )),
+                text_document_sync: Some(if save {
+                    TextDocumentSyncCapability::Options(TextDocumentSyncOptions {
+                        open_close: Some(true),
+                        change: Some(TextDocumentSyncKind::INCREMENTAL),
+                        save: Some(TextDocumentSyncSaveOptions::Supported(true)),
+                        ..Default::default()
+                    })
+                } else {
+                    TextDocumentSyncCapability::Kind(TextDocumentSyncKind::INCREMENTAL)
+                }),
                 workspace_symbol_provider: (self.mode == Mode::Unified)
                     .then_some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
@@ -447,6 +483,7 @@ impl LanguageServer for Backend {
     }
 
     async fn shutdown(&self) -> Result<()> {
+        self.publications.lock().await.stop();
         Ok(())
     }
 
@@ -566,6 +603,9 @@ impl LanguageServer for Backend {
         {
             return;
         }
+        if !(is_scala || is_tcl || is_bsv || is_vhdl) {
+            self.syntax(&uri, None).await;
+        }
         self.workspace.lock().unwrap().remove(&uri);
         if self.mode == Mode::Unified {
             let modified = self.project.lock().await.restore(
@@ -584,8 +624,25 @@ impl LanguageServer for Backend {
         }
     }
 
+    async fn did_save(&self, params: DidSaveTextDocumentParams) {
+        self.saved(params.text_document.uri).await;
+    }
+
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
         if self.mode == Mode::Unified {
+            if self.on_save.get() == Some(&true) {
+                for item in &params.changes {
+                    if !matches!(
+                        item.uri.path().rsplit('.').next(),
+                        Some("sv" | "v" | "vl" | "vh" | "svh" | "f")
+                    ) {
+                        continue;
+                    }
+                    if let Some(root) = self.sv_root(&item.uri) {
+                        self.watched(&root, &item.uri).await;
+                    }
+                }
+            }
             self.refresh(params.changes.into_iter().map(|c| c.uri).collect())
                 .await;
         }
@@ -920,6 +977,8 @@ pub async fn serve(mode: Mode) {
     let stdout = tokio::io::stdout();
     let (service, socket) = LspService::build(move |client| Backend {
         mode,
+        publications: Default::default(),
+        on_save: Default::default(),
         versioned_edits: Default::default(),
         project: Default::default(),
         verilog: Default::default(),
@@ -929,6 +988,9 @@ pub async fn serve(mode: Mode) {
         vhdl: Default::default(),
         tcl: Default::default(),
     })
+    .custom_method("OneHDL/tools", Backend::list_tools)
+    .custom_method("OneHDL/tool", Backend::run_tool)
+    .custom_method("OneHDL/projectTool", Backend::project_tool)
     .custom_method("OneHDL/sourceMap", Backend::source_map)
     .custom_method("OneHDL/tcl", Backend::tcl_view)
     .custom_method("OneHDL/vhdl", Backend::vhdl_view)

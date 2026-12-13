@@ -6,6 +6,7 @@ members = [
     "crates/hdl-verilog",
     "crates/hdl-vhdl",
     "crates/hdl-tcl",
+    "crates/hdl-tools",
     "crates/hdl-lsp",
     "grammars/tree-sitter-bsv",
 ]

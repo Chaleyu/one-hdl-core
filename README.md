@@ -23,6 +23,9 @@ python3 crates/hdl-lsp/tests/spinalhdl_smoke.py
 python3 crates/hdl-lsp/tests/editor_map_smoke.py
 python3 crates/hdl-lsp/tests/vhdl_smoke.py
 python3 crates/hdl-lsp/tests/tcl_smoke.py
+python3 crates/hdl-lsp/tests/tools_smoke.py
+python3 crates/hdl-lsp/tests/compile_smoke.py
+python3 crates/hdl-lsp/tests/diagnostics_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -104,6 +107,182 @@ Review warnings for required parameters or missing interface declarations.
 Supply clock, reset and stimulus explicitly. The service returns text only.
 Recheck the version before using a preview. Set `ONE_HDL_SLANG` to a local
 Slang executable to compile both styles in `members_smoke.py`.
+
+## External tools (development)
+
+[`hdl-tools`](crates/hdl-tools) runs a selected local program on explicit
+Verilog or SystemVerilog inputs. There is no installation step in Core.
+`--tools` lists executable names, override variables and resolved paths
+(`null` when missing) without running any of them.
+
+| ID | Executable | Purpose | Absolute path override |
+| --- | --- | --- | --- |
+| `slang` | `slang` | Compile and elaborate SystemVerilog | `ONE_HDL_SLANG` |
+| `iverilog` | `iverilog` | Check compilation with `-g2012 -tnull` | `ONE_HDL_IVERILOG` |
+| `verilator` | `verilator` | Check with `--lint-only` | `ONE_HDL_VERILATOR` |
+| `verible-syntax` | `verible-verilog-syntax` | Check syntax | `ONE_HDL_VERIBLE_SYNTAX` |
+| `verible-lint` | `verible-verilog-lint` | Check style rules | `ONE_HDL_VERIBLE_LINT` |
+| `verible-format` | `verible-verilog-format` | Preview formatting for one file | `ONE_HDL_VERIBLE_FORMAT` |
+
+An override takes precedence even if invalid. Otherwise Core searches absolute
+PATH entries. From the repository root, after a debug build, run
+
+```sh
+target/debug/one-hdl-lsp --tools
+target/debug/one-hdl-lsp --tool slang fixtures/chisel/Counter.sv
+target/debug/one-hdl-lsp --tool verible-format fixtures/chisel/Counter.sv
+```
+
+The CLI accepts ordered UTF-8 files under the current directory with suffix
+`.v`, `.vl`, `.vh`, `.sv` or `.svh`. Exit code 0 indicates success, 1 a
+tool-reported failure and 2 invalid input or an execution problem. Request
+and I/O errors go to stderr. A completed request prints a JSON report.
+
+The unified server advertises `experimental.OneHDLTools = 1`. **Execution
+is disabled by default.** A trusted host can set the server environment
+variable `ONE_HDL_LSP_TOOLS=slang,verible-format` before launch. Send
+`OneHDL/tools` with no params to list enabled IDs and availability.
+Send `OneHDL/tool` with parameters like these to run one tool.
+
+```json
+{"tool":"slang","documents":[{"uri":"file:///demo/top.sv","version":3}]}
+```
+
+All documents must be indexed Verilog sources under the same workspace
+root. The server uses the current snapshots, including unsaved text, and
+rejects stale versions and edits during execution. The response includes
+`documents`. Recheck versions before displaying or applying any preview.
+The server runs up to two tools concurrently and never publishes these
+diagnostics automatically. Client requests cannot supply executables or flags.
+
+Schema 1 reports contain `tool`, ordered `inputs` with relative paths and
+SHA-256 hashes, `status` (`success`, `failed`, `unavailable`, `launchError`,
+`timeout` or `outputLimit`), nullable `exitCode`, `stdout`, `stderr` and up to
+4096 parsed `diagnostics`. Positions use native one-based lines and optional
+columns. Column units depend on the tool. Check raw messages for unsupported
+formats. Formatter stdout is returned only on success as `formattedText`.
+
+The file-level commands pass each selected file in a temporary directory,
+preserving relative paths. These commands do not expand project lists or add include
+directories, macros or libraries. Limits are 4096 files, 2 MiB each, 16 MiB
+total, 30 seconds per run and 4 MiB per output stream. **Use trusted tools
+and sources only.** Temporary copies protect the originals during ordinary
+formatting. The process inherits host access and can read external includes.
+A successful check alone cannot establish full project correctness.
+
+The default smoke test builds a small Rust stand-in. Set
+`ONE_HDL_TEST_TOOLS=1` when running `python3 crates/hdl-lsp/tests/tools_smoke.py`
+to also test all six installed programs with valid and broken inputs.
+
+## Project compilation (development)
+
+`--project-tool` shares [project discovery](#project-queries-in-082), ordered
+sources and indexed snapshots with `--project` and the Verilog workspace.
+Use `slang`, `iverilog` or `verilator` for project checks. Verible remains
+available through `--tool` for file-level tasks. To try the
+[sample project](fixtures/compilation/files.f) after a debug build, run
+
+```sh
+cd fixtures/compilation
+../../target/debug/one-hdl-lsp --project
+../../target/debug/one-hdl-lsp --project-tool slang
+```
+
+### Compilation inputs
+
+The CLI uses `files.f` in the working directory or the sorted workspace
+scan. The server uses the active input for the requested root, including
+`initializationOptions.fileLists` or the latest `OneHDL/project` override.
+File lists are parsed as data. Paths in nested `-f` and `-F` lists resolve
+from the containing list. Options apply to the project as follows.
+
+| File list | Project field | Compiler behavior |
+| --- | --- | --- |
+| `-I dir`, `-Idir`, `+incdir+dir` | `includeDirs` | Preserve search order and recreate directories in the temporary tree |
+| `-D NAME=value`, `-DNAME`, `+define+NAME=value` | `defines` | Pass one argument per macro in order |
+| `-top chip`, `--top chip` | `top` | Select the elaboration root |
+| `-work rtl` | `sources[].library` | Assign subsequent units to a logical library until the next `-work` |
+| `-v cells.v` | `sources[].libraryFile` | Mark a library file, preserving its position in the source list |
+
+The `target` field distinguishes design and simulation inputs. Both modes
+run checks only. No simulation, build script or arbitrary argument is run.
+The index follows literal `.vh` and `.svh` includes recursively on disk,
+starting at the including file and then searching the configured directories.
+Newly discovered headers appear after explicit sources with `origin: "include"`.
+Headers are copied into the snapshot without becoming compilation units.
+List headers explicitly for macro-generated includes or a new include
+introduced only in a dirty buffer. Compiler-specific lookup and preprocessing
+can differ from the static graph.
+
+A single logical library is supported by all three tools. For multiple
+libraries, use Slang with a unique explicit top. Core chooses its library as
+the default, writes a temporary library map and adds search libraries in
+first-use order, starting with the default. An empty library denotes `work`.
+Icarus uses an internally generated list when library files are interleaved
+with regular sources. Incomplete inputs, unsupported library mappings and
+invalid option values are rejected before execution. Source syntax and
+unresolved design references can still be checked by the compiler.
+
+### Checking live snapshots
+
+The unified server advertises `experimental.OneHDLProjectTool = 1` and uses
+the same host allowlist and execution limits as [file checks](#external-tools-development).
+Read `OneHDL/project` first. Copy the four fields from its response and add
+the tool ID. For example, a client can send
+
+```js
+const { rootUri, revision, inputDigest, snapshotDigest } =
+  await client.sendRequest("OneHDL/project", { rootUri: folder.uri.toString() })
+const check = await client.sendRequest("OneHDL/projectTool", {
+  tool: "slang", rootUri, revision, inputDigest, snapshotDigest
+})
+```
+
+`inputDigest` covers the ordered configuration and indexed disk hashes.
+`snapshotDigest` applies the same calculation to the actual source bytes,
+including unsaved headers. The two match for identical content. The server
+rejects stale requests and results invalidated by an indexed project change
+or edit during execution. Keep file watching active for disk updates.
+
+The normal tool report adds `project` with both digests, configuration,
+`defaultLibrary`, `sourceDigests`, `revision` and `openVersions`. The top-level
+`inputs` record the ordered SHA-256 hashes of the temporary copies. Recheck
+these identities before presenting results. External files read by a
+compiler outside the snapshot are not covered. Use trusted projects only.
+
+Set `ONE_HDL_TEST_TOOLS=1` when running
+`python3 crates/hdl-lsp/tests/compile_smoke.py` from the repository root for
+native checks with all three compilers, including Slang library resolution.
+
+## Editor project diagnostics (development)
+
+The shared server advertises `experimental.OneHDLProjectDiagnostics = 1`.
+Every [project check](#project-compilation-development) adds `editorDiagnostics`
+to the report. Keys are indexed file URIs. Values are LSP diagnostics tagged
+`one-hdl/slang`, `one-hdl/iverilog` or `one-hdl/verilator`. Slang byte
+columns are converted to UTF-16. Icarus and Verilator messages use the
+non-whitespace portion of the source line because columns may be missing
+or refer to preprocessed text. Unmapped paths stay in the native report.
+
+- VS Code requests `OneHDL/project` and `OneHDL/projectTool` using the current
+  design inputs. In User Settings, set `OneHDL.core.projectDiagnostics` to
+  `["slang", "iverilog"]` to enable the command and checks on save in trusted
+  workspaces. Corresponding direct checks in the extension are disabled.
+- Clients such as Zed can request native LSP publishing on save. Start the
+  server with `ONE_HDL_LSP_TOOLS=slang,iverilog` in the host environment and
+  pass `{"projectDiagnostics":["slang","iverilog"]}` in initialization options.
+  The server accepts only the intersection with the host allowlist. When
+  enabled it advertises save synchronization, checks the owning project and
+  combines compiler and syntax diagnostics in `textDocument/publishDiagnostics`.
+
+Both modes default to off. Use only trusted projects. The processes run on
+the language server host. Select one provider for each compiler to avoid
+duplicate messages from independent language servers. Editing an SV input,
+closing a buffer, changing configuration or receiving a source watcher event
+invalidates the corresponding project results. Checks for other roots remain
+independent. The existing explicit file checks keep their original behavior.
+Run `ONE_HDL_TEST_TOOLS=1 python3 crates/hdl-lsp/tests/diagnostics_smoke.py`
+with Slang available to compare the two delivery modes.
 
 ## Tcl and XDC (development)
 
@@ -414,7 +593,7 @@ The initial Rust server, HDL libraries and independent Bluespec grammar were ext
 }
 ```
 
-The response carries ordered sources, disk input SHA-256, open versions, declarations, typed edges with candidate locations, cycle detection, transitive affected files, completeness and issues. File origin and editor revisions are excluded from the digest. The disk digest must be paired with open versions for live results. A report describes source structure only. It cannot establish compiler semantics or authorize edits. Include edges point to indexed sources. Missing headers, unresolved vendor primitives, unrecognized options, scan limits, syntax errors and ambiguous candidates produce partial reports.
+The response carries ordered sources, disk input SHA-256, open versions, declarations, typed edges with candidate locations, cycle detection, transitive affected files, completeness and issues. File origin and editor revisions are excluded from the digest. For live results pair the disk digest with open versions and the [snapshot digest](#checking-live-snapshots). A report describes source structure only. It cannot establish compiler semantics or authorize edits. Include edges point to indexed sources. Missing headers, unresolved vendor primitives, unrecognized options, scan limits, syntax errors and ambiguous candidates produce partial reports.
 
 The server reuses unchanged documents, reverse caller lists and candidate bindings. It rebuilds the serialized view and checks cycles on each explicit report. A changed list, library, macro, compilation target or source order invalidates cached bindings. Run `python3 crates/hdl-lsp/tests/performance.py` with `ONE_HDL_LSP` pointing to the release executable for the 500-file timing and 5,000-file truncation probes.
 

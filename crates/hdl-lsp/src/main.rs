@@ -1,4 +1,58 @@
+use hdl_tools::{Status, Tool, TOOLS};
+use std::{env, io, path::PathBuf};
+
+fn run_tool(project: bool) -> io::Result<i32> {
+    let mut args = env::args_os().skip(2);
+    let id = args
+        .next()
+        .and_then(|id| id.into_string().ok())
+        .ok_or_else(|| {
+            io::Error::other("Expected --tool <id> <source>... or --project-tool <id>")
+        })?;
+    let tool = serde_json::from_value::<Tool>(serde_json::Value::String(id))
+        .map_err(|_| io::Error::other("Unknown tool. Use --tools to list supported IDs."))?;
+    let root = env::current_dir()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let status = if project {
+        if args.next().is_some() {
+            return Err(io::Error::other("Usage: --project-tool <id>"));
+        }
+        let report = runtime.block_on(hdl_lsp::compile_project(&root, tool))?;
+        println!("{}", serde_json::to_string(&report)?);
+        report.report.status
+    } else {
+        let sources = hdl_tools::read_files(&root, &args.map(PathBuf::from).collect::<Vec<_>>())?;
+        let report = runtime.block_on(hdl_tools::run(tool, sources))?;
+        println!("{}", serde_json::to_string(&report)?);
+        report.status
+    };
+    Ok(match status {
+        Status::Success => 0,
+        Status::Failed => 1,
+        _ => 2,
+    })
+}
+
 fn main() {
+    match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
+        Some("--tools") => {
+            println!(
+                "{}",
+                serde_json::json!({"schema":1,"tools":TOOLS.map(Tool::info)})
+            );
+            return;
+        }
+        Some(mode @ ("--tool" | "--project-tool")) => match run_tool(mode == "--project-tool") {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        },
+        _ => {}
+    }
     if std::env::args().nth(1).as_deref() == Some("--source-map") {
         let paths = std::env::args_os()
             .skip(2)

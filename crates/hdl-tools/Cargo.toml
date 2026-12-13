@@ -1,0 +1,15 @@
+[package]
+name = "hdl-tools"
+description = "Explicit compiler checks and formatter previews for One HDL"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+process-wrap = { version = "11.1", features = ["tokio1"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = { version = "3", default-features = false }
+tokio = { version = "1", features = ["io-util", "process", "macros", "rt", "time"] }

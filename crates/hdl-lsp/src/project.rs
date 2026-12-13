@@ -16,9 +16,9 @@ use std::{
 };
 use tower_lsp::lsp_types::{InitializeParams, Url};
 
-const MAX_FILE: u64 = 2 << 20;
-const MAX_TOTAL: u64 = 16 << 20;
-const MAX_FILES: usize = 4096;
+const MAX_FILE: u64 = hdl_tools::MAX_FILE as u64;
+const MAX_TOTAL: u64 = hdl_tools::MAX_TOTAL as u64;
+const MAX_FILES: usize = hdl_tools::MAX_FILES;
 const MAX_LISTS: usize = 128;
 
 #[derive(Default)]
@@ -29,7 +29,7 @@ pub struct Project {
     scala_files: BTreeMap<Url, Snapshot<Scala>>,
     pub index_scala: bool,
     scala_without_lists: bool,
-    scala_roots: BTreeMap<PathBuf, PathBuf>,
+    editor_roots: BTreeMap<PathBuf, PathBuf>,
     vhdl_files: Files<Vhdl>,
     pub index_vhdl: bool,
     tcl_files: Files<Tcl>,
@@ -58,16 +58,16 @@ impl Project {
         if urls.is_empty() {
             urls.extend(params.root_uri.iter());
         }
-        // Keep Scala URIs in the editor's spelling (e.g. /var vs /private/var).
+        // Keep Scala and Verilog URIs in the editor's spelling (e.g. /var vs /private/var).
         // Scan and read via canonical paths, just like the other disk indexes.
-        let mut scala_roots = BTreeMap::new();
+        let mut editor_roots = BTreeMap::new();
         let roots = urls
             .into_iter()
             .filter_map(|url| {
                 let editor = url.to_file_path().ok()?;
                 let disk = editor.canonicalize().ok()?;
                 if disk != editor {
-                    scala_roots.insert(disk.clone(), editor);
+                    editor_roots.insert(disk.clone(), editor);
                 }
                 Some(disk)
             })
@@ -94,7 +94,7 @@ impl Project {
         Self {
             roots,
             lists,
-            scala_roots,
+            editor_roots,
             scala_without_lists: params
                 .initialization_options
                 .as_ref()
@@ -132,7 +132,7 @@ impl Project {
             watch: self.watch,
             index_scala: self.index_scala,
             scala_without_lists: self.scala_without_lists,
-            scala_roots: self.scala_roots.clone(),
+            editor_roots: self.editor_roots.clone(),
             index_vhdl: self.index_vhdl,
             index_tcl: self.index_tcl,
             overrides: self.overrides.clone(),
@@ -144,10 +144,11 @@ impl Project {
         let mut vhdl_remaining = MAX_TOTAL;
         let mut tcl_remaining = MAX_TOTAL;
         for root in &self.roots {
+            let editor_root = self.editor_root(root);
             let mut discovery = Discovery::default();
             discovery.input.schema = 1;
             discovery.input.target = "design".into();
-            discovery.input.revision = self.inputs.get(root).map_or(1, |i| i.revision + 1);
+            discovery.input.revision = 1;
             let scan_disk = self.lists.as_ref().is_none_or(|lists| !lists.is_empty());
             let discover_scala = self.index_scala && (scan_disk || self.scala_without_lists);
             let discover_vhdl = self.index_vhdl && scan_disk;
@@ -192,14 +193,92 @@ impl Project {
                     other != root && other.starts_with(root) && path.starts_with(other)
                 })
             };
+            let before = discovery.input.sources.len();
             discovery
                 .input
                 .sources
                 .retain(|s| belongs_here(&root.join(&s.path)));
+            if !discover_sv && before != discovery.input.sources.len() {
+                discovery
+                    .warnings
+                    .push("Source belongs to a nested workspace".into());
+            }
+            // Append only referenced headers, keeping explicit compilation order.
+            // The same membership feeds the index, graph and tool snapshots.
+            let mut pending = 0;
+            let mut probes = 65536usize;
+            while pending < discovery.input.sources.len() {
+                let unit = &discovery.input.sources[pending];
+                pending += 1;
+                let path = root.join(&unit.path);
+                let editor_path = editor_root.join(&unit.path);
+                if let Err(message) = load_snapshot(
+                    &path,
+                    Some(&editor_path),
+                    &self.files,
+                    &mut next.files,
+                    changed,
+                    &mut remaining,
+                ) {
+                    discovery.warnings.push(format!("{message} {}", unit.path));
+                    continue;
+                }
+                let Ok(uri) = Url::from_file_path(&editor_path) else {
+                    continue;
+                };
+                let doc = &next.files[&uri].doc;
+                let mut headers = vec![];
+                for (_, name, _) in doc
+                    .analysis
+                    .dependencies
+                    .iter()
+                    .filter(|(kind, _, _)| *kind == "include")
+                {
+                    for header in crate::graph::include_paths(
+                        root,
+                        &discovery.input.include_dirs,
+                        &path,
+                        name,
+                    ) {
+                        if probes == 0 {
+                            break;
+                        }
+                        probes -= 1;
+                        if !matches!(
+                            header.extension().and_then(|s| s.to_str()),
+                            Some("svh" | "vh")
+                        ) || !belongs_here(&header)
+                            || discovery.paths.contains(&header)
+                            || !header.is_file()
+                            || header.is_symlink()
+                            || header.canonicalize().ok().as_ref() != Some(&header)
+                        {
+                            continue;
+                        }
+                        headers.push(header);
+                    }
+                }
+                for header in headers {
+                    if discovery.paths.contains(&header) {
+                        continue;
+                    }
+                    if discovery.input.sources.len() >= MAX_FILES {
+                        probes = 0;
+                        break;
+                    }
+                    discovery.add(root, header, None);
+                    discovery.input.sources.last_mut().unwrap().origin = "include".into();
+                }
+            }
+            if probes == 0 {
+                discovery
+                    .warnings
+                    .push("Header discovery limit reached".into());
+            }
             // Each additional language has its own budget and never enters SV input or digests.
             for path in discovery.scala.into_iter().filter(|p| belongs_here(p)) {
                 let alias = self
-                    .scala_roots
+                    .editor_roots
                     .get(root)
                     .and_then(|dir| Some(dir.join(path.strip_prefix(root).ok()?)));
                 if let Err(msg) = load_snapshot(
@@ -229,24 +308,33 @@ impl Project {
                 &mut tcl_remaining,
                 &mut warnings,
             );
-            for unit in &discovery.input.sources {
-                let path = root.join(&unit.path);
-                if let Err(message) = load_snapshot(
-                    &path,
-                    None,
-                    &self.files,
-                    &mut next.files,
-                    changed,
-                    &mut remaining,
-                ) {
-                    discovery.warnings.push(format!("{message} {}", unit.path));
-                }
-            }
             warnings.extend(discovery.warnings.clone());
             discovery.input.issues.extend(discovery.warnings);
+            if let Some(old) = self
+                .inputs
+                .get(root)
+                .filter(|_| !self.overrides.contains_key(root))
+            {
+                discovery.input.revision = old.revision;
+                if &discovery.input != old
+                    || discovery.input.sources.iter().any(|unit| {
+                        let Ok(uri) = Url::from_file_path(editor_root.join(&unit.path)) else {
+                            return true;
+                        };
+                        self.files.get(&uri).map(|s| &s.hash)
+                            != next.files.get(&uri).map(|s| &s.hash)
+                    })
+                {
+                    discovery.input.revision = old.revision.saturating_add(1);
+                }
+            }
             next.inputs.insert(root.clone(), discovery.input);
         }
         (next, warnings)
+    }
+
+    pub fn editor_root<'a>(&'a self, root: &'a Path) -> &'a Path {
+        self.editor_roots.get(root).map_or(root, PathBuf::as_path)
     }
 
     pub fn root(&self, uri: &Url) -> Option<PathBuf> {
@@ -254,10 +342,10 @@ impl Project {
         self.roots.contains(&path).then_some(path)
     }
 
-    pub fn digests(&self) -> BTreeMap<Url, String> {
+    pub fn digests(&self) -> crate::graph::Disk {
         self.files
             .iter()
-            .map(|(uri, s)| (uri.clone(), s.hash.clone()))
+            .map(|(uri, s)| (uri.clone(), (s.hash.clone(), s.doc.clone())))
             .collect()
     }
 
@@ -281,6 +369,7 @@ impl Project {
             {
                 continue;
             }
+            let root = next.editor_root(root);
             if let Ok(uri) = Url::from_file_path(root) {
                 if let Some(owner) = index.owner(&uri).cloned() {
                     index.membership.insert(
@@ -298,7 +387,7 @@ impl Project {
         for (root, input) in &next.inputs {
             for unit in &input.sources {
                 if !unit.library.is_empty() {
-                    if let Ok(uri) = Url::from_file_path(root.join(&unit.path)) {
+                    if let Ok(uri) = Url::from_file_path(next.editor_root(root).join(&unit.path)) {
                         index.libraries.insert(uri, unit.library.clone());
                     }
                 }
@@ -443,6 +532,7 @@ struct Discovery {
     vhdl: BTreeSet<PathBuf>,
     tcl: BTreeSet<PathBuf>,
     paths: BTreeSet<PathBuf>,
+    library: String,
     input: Input,
     active: HashSet<PathBuf>,
     visited: HashSet<PathBuf>,
@@ -477,7 +567,8 @@ impl Discovery {
                 "filelist"
             }
             .into(),
-            library: String::new(),
+            library: self.library.clone(),
+            library_file: false,
         });
         unit.path = rel;
         self.input.sources.push(unit);
@@ -586,9 +677,29 @@ impl Discovery {
                     "-f" | "-F" => {
                         if let Some(name) = tokens.next() {
                             self.list(root, &base.join(name));
+                        } else {
+                            self.warnings.push(format!("Missing option value: {token}"));
                         }
                     }
-                    "-v" => continue,
+                    "-v" | "-work" | "-top" | "--top" => {
+                        let Some(arg) = tokens.next() else {
+                            self.warnings.push(format!("Missing option value: {token}"));
+                            continue;
+                        };
+                        match token.as_str() {
+                            "-work" => self.library = arg,
+                            "-v" => {
+                                if let Some(file) = self.inside(root, &base.join(arg)) {
+                                    let count = self.input.sources.len();
+                                    self.add(root, file, None);
+                                    if let Some(unit) = self.input.sources.get_mut(count) {
+                                        unit.library_file = true;
+                                    }
+                                }
+                            }
+                            _ => self.input.top = Some(arg),
+                        }
+                    }
                     "-I" | "-D" => {
                         if let Some(arg) = tokens.next() {
                             if token == "-I" {
@@ -649,7 +760,7 @@ fn tokens(line: &str) -> Vec<String> {
             } else {
                 current.push(c)
             }
-        } else if matches!(c, '"' | '\'') {
+        } else if c == '"' || (c == '\'' && current.is_empty()) {
             quote = Some(c)
         } else if c == '#' || (c == '/' && chars.peek() == Some(&'/')) {
             break;
