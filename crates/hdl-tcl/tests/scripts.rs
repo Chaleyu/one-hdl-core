@@ -156,8 +156,10 @@ fn nested_command_and_flag_completion() {
 #[test]
 fn dynamic_path_and_outside_paths_never_resolve() {
     let mut w = Workspace::default();
-    let uri = Url::parse("file:///design/build.tcl").unwrap();
-    let target = Url::parse("file:///design/helpers.tcl").unwrap();
+    // A drive-less file:///design URI cannot round-trip through a Windows Path.
+    let dir = std::env::temp_dir().join("design");
+    let uri = Url::from_file_path(dir.join("build.tcl")).unwrap();
+    let target = Url::from_file_path(dir.join("helpers.tcl")).unwrap();
     w.insert(target.clone(), parse("proc helper {} {}"));
     w.insert(uri.clone(),parse("source helpers.tcl\nsource [file join $dir helpers.tcl]\nsource ../design/helpers.tcl\nsource /design/helpers.tcl\nsource $script\n"));
     let targets = w.docs[&uri]
