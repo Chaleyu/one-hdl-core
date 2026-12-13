@@ -1,4 +1,5 @@
 //! Read-only mixed-language design queries over immutable editor and disk snapshots.
+mod interfaces;
 use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
 use hdl_core::Document;
 use hdl_project::{
@@ -42,6 +43,8 @@ pub struct Report {
     completeness: &'static str,
     #[serde(flatten)]
     hierarchy: Hierarchy,
+    #[serde(flatten)]
+    pub interfaces: interfaces::Summary,
 }
 
 fn invalid(msg: &str) -> io::Error {
@@ -131,11 +134,13 @@ fn build(
         .collect();
     let sources = hdl_tools::read_files(root, &paths)?;
     let mut graph = Hierarchy::default();
+    let mut index = interfaces::Index::default();
     let mut source_uris = vec![];
     let mut open_versions = BTreeMap::new();
     let mut disk = Sha256::new();
     disk.update(graph::configuration(&input));
     disk.update(serde_json::to_vec(&bsv_defines)?);
+    index.load_baseline(root, &mut disk)?;
     let mut live = disk.clone();
     let mut remaining = MAX_TOTAL;
     for (id, source) in sources.into_iter().enumerate() {
@@ -162,6 +167,10 @@ fn build(
         remaining -= text.len();
         live.update(Sha256::digest(text));
         source_uris.push(file);
+        if text != source.text {
+            index.dirty.insert(id);
+        }
+        index.hashes.push(format!("{:x}", Sha256::digest(text)));
         match Family::source(&source.path) {
             Some(Family::Verilog) => {
                 let (doc, _) = Document::<Verilog>::parse(text.to_owned(), 0)
@@ -171,7 +180,7 @@ fn build(
                         .issues
                         .push(format!("Incomplete syntax: {}", source.path.display()));
                 }
-                add_sv(&mut graph, id, &doc.analysis);
+                add_sv(&mut graph, id, doc.analysis, &mut index, text);
             }
             Some(Family::Vhdl) => {
                 let (doc, _) = Document::<Vhdl>::parse(text.to_owned(), 0)
@@ -181,7 +190,7 @@ fn build(
                         .issues
                         .push(format!("Incomplete syntax: {}", source.path.display()));
                 }
-                add_vhdl(&mut graph, id, &doc.analysis);
+                add_vhdl(&mut graph, id, doc.analysis, &mut index);
             }
             Some(Family::Bsv) => {
                 let (doc, _) = Document::<Bsv>::parse(text.to_owned(), 0)
@@ -191,7 +200,7 @@ fn build(
                         .issues
                         .push(format!("Incomplete syntax: {}", source.path.display()));
                 }
-                add_bsv(&mut graph, id, doc.analysis.design);
+                add_bsv(&mut graph, id, doc.analysis.design, &mut index);
             }
             None => return Err(invalid("Unknown source language")),
         }
@@ -207,6 +216,7 @@ fn build(
     Ok(Report {
         root_uri: uri(editor)?,
         xpr: xpr.map(|p| graph::relative(root, &p)),
+        interfaces: index.finish(&graph, &input)?,
         input,
         bsv_defines,
         source_uris,
@@ -229,7 +239,7 @@ fn node(source: usize, kind: &'static str, name: &str, selection: Range, range: 
         exported: false,
     }
 }
-fn add_sv(g: &mut Hierarchy, id: usize, sv: &Verilog) {
+fn add_sv(g: &mut Hierarchy, id: usize, sv: Verilog, index: &mut interfaces::Index, text: &str) {
     for (name, r) in &sv.packages {
         g.nodes.push(node(id, "package", name, *r, *r));
     }
@@ -239,11 +249,14 @@ fn add_sv(g: &mut Hierarchy, id: usize, sv: &Verilog) {
                 .push(Edge::new(id, None, "import", name.clone(), *r));
         }
     }
-    for m in &sv.modules {
+    index.banner(id, text, sv.modules.len());
+    for m in sv.modules {
+        index.sv(g.nodes.len(), &m);
         let from = Some(g.nodes.len());
         g.nodes
             .push(node(id, m.kind, &m.name, m.selection, m.range));
-        for i in &m.instances {
+        for i in m.instances {
+            index.sv_call(g.edges.len(), &i, i.has_errors || m.conditional_header);
             let mut edge = Edge::new(id, from, "instance", i.target.clone(), i.target_range);
             edge.instance = Some(i.name.clone());
             g.edges.push(edge);
@@ -251,7 +264,7 @@ fn add_sv(g: &mut Hierarchy, id: usize, sv: &Verilog) {
     }
 }
 
-fn add_vhdl(g: &mut Hierarchy, id: usize, v: &Vhdl) {
+fn add_vhdl(g: &mut Hierarchy, id: usize, v: Vhdl, index: &mut interfaces::Index) {
     for (name, r) in &v.packages {
         g.nodes.push(node(id, "package", name, *r, *r));
     }
@@ -261,6 +274,7 @@ fn add_vhdl(g: &mut Hierarchy, id: usize, v: &Vhdl) {
         g.edges.push(edge);
     }
     for entity in &v.entities {
+        index.entity(g.nodes.len(), entity);
         let from = Some(g.nodes.len());
         g.nodes.push(node(
             id,
@@ -278,6 +292,7 @@ fn add_vhdl(g: &mut Hierarchy, id: usize, v: &Vhdl) {
         ));
     }
     for a in &v.architectures {
+        index.architecture(g.nodes.len(), a, &v);
         let from = Some(g.nodes.len());
         let mut n = node(id, "architecture", &a.name, a.selection, a.range);
         n.owner = Some(a.entity.clone());
@@ -289,19 +304,21 @@ fn add_vhdl(g: &mut Hierarchy, id: usize, v: &Vhdl) {
             edge.architecture = i.architecture.clone();
             g.edges.push(edge);
         }
-        for (_, label, target, r) in v
-            .components
-            .iter()
-            .filter(|(owner, ..)| *owner == a.selection)
-        {
-            let mut edge = Edge::new(id, from, "component", target.clone(), *r);
-            edge.instance = Some(label.clone());
+        for call in v.components.iter().filter(|c| c.owner == a.selection) {
+            index.component(g.edges.len(), call);
+            let mut edge = Edge::new(id, from, "component", call.target.clone(), call.selection);
+            edge.instance = Some(call.label.clone());
             g.edges.push(edge);
         }
     }
 }
 
-fn add_bsv(g: &mut Hierarchy, id: usize, b: hdl_bsv::design::Design) {
+fn add_bsv(
+    g: &mut Hierarchy,
+    id: usize,
+    b: hdl_bsv::design::Design,
+    index: &mut interfaces::Index,
+) {
     for (name, r) in b.packages {
         g.nodes.push(node(id, "package", &name, r, r));
     }
@@ -315,6 +332,7 @@ fn add_bsv(g: &mut Hierarchy, id: usize, b: hdl_bsv::design::Design) {
         n.owner = m.package;
         g.nodes.push(n);
         if let Some((name, r)) = m.foreign {
+            index.bvi.insert(g.edges.len(), m.pins);
             g.edges.push(Edge::new(id, from, "bvi", name, r));
         }
         for (label, name, r) in m.instances {
@@ -398,10 +416,11 @@ impl Report {
             selection_range: node.selection,
             tags: None,
             detail: Some(format!(
-                "{} · {} · {}",
+                "{} · {} · {}{}",
                 src.language,
                 src.library_name(),
-                node.kind
+                node.kind,
+                self.interfaces.detail(&self.hierarchy, id)
             )),
             data: Some(serde_json::json!({"oneHdlDesign":self.snapshot_digest,"node":id})),
         }

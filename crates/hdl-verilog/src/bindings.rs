@@ -15,6 +15,8 @@ pub struct Connections {
     pub range: Option<Range>,
     pub append_after: Option<Range>,
     pub mixed: bool,
+    pub actuals: Vec<hdl_core::interface::Actual>,
+    pub incomplete: bool,
     pub arguments: Vec<Range>,
 }
 
@@ -33,12 +35,28 @@ impl Connections {
         // Preprocessor directives can hide additional or duplicate connections.
         result.mixed = src.slice(n).contains('`');
         if let Some(list) = child(n, list) {
-            for conn in list
-                .named_children(&mut list.walk())
-                .filter(|c| !c.is_extra())
-            {
+            result.incomplete = result.mixed || list.has_error();
+            let mut slot = 0;
+            for conn in list.children(&mut list.walk()).filter(|c| !c.is_extra()) {
+                if conn.kind() == "," {
+                    slot += 1;
+                    continue;
+                }
                 if conn.kind() != entry {
                     result.mixed = true;
+                    if matches!(
+                        conn.kind(),
+                        "ordered_parameter_assignment" | "ordered_port_connection"
+                    ) {
+                        result.actuals.push(hdl_core::interface::Actual {
+                            name: None,
+                            slot,
+                            range: src.range(conn),
+                            expression: src.slice(conn).trim().into(),
+                        });
+                    } else {
+                        result.incomplete = true;
+                    }
                     continue;
                 }
                 if let Some(open) = child_token(conn, "(") {
@@ -56,12 +74,26 @@ impl Connections {
                 if let Some((id, name)) =
                     id.and_then(|id| identifier(src, id).map(|name| (id, name)))
                 {
+                    let expression = match (child_token(conn, "("), child_token(conn, ")")) {
+                        (Some(open), Some(close)) if open.end_byte() <= close.start_byte() => src
+                            .text()[open.end_byte()..close.start_byte()]
+                            .trim()
+                            .to_owned(),
+                        _ => name.clone(),
+                    };
+                    result.actuals.push(hdl_core::interface::Actual {
+                        name: Some(name.clone()),
+                        slot,
+                        range: src.range(id),
+                        expression,
+                    });
                     result.names.push(Binding {
                         name,
                         selection: src.range(id),
                     });
                     result.append_after = Some(src.range(conn));
                 } else if !conn.has_error() {
+                    result.incomplete = true;
                     result.mixed = true;
                 }
             }

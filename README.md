@@ -28,6 +28,7 @@ python3 crates/hdl-lsp/tests/compile_smoke.py
 python3 crates/hdl-lsp/tests/diagnostics_smoke.py
 python3 crates/hdl-lsp/tests/compilers_smoke.py
 python3 crates/hdl-lsp/tests/design_smoke.py
+python3 crates/hdl-lsp/tests/interfaces_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -172,6 +173,73 @@ binding, generated names, preprocessing, type and port compatibility,
 Vivado run configuration and elaboration require independent verification.
 The importer preserves declared order without reproducing Vivado compile-order
 calculation. Compilers still run independently.
+
+## Cross-language interface checks (development)
+
+Build the unified server and run the [SV → VHDL → SV example](fixtures/interfaces).
+
+```sh
+cargo build --locked --bins
+(cd fixtures/interfaces && ../../target/debug/one-hdl-lsp --check-interfaces)
+```
+
+The first instance maps `N*2` to VHDL `WIDTH`. The component maps that
+generic to Verilog `W`. All three interfaces resolve to eight bits. Change
+`.WIDTH(N*2)` to `.WIDTH(7)` to see the two connections that disagree.
+
+Both `--design` and `OneHDL/design` include these fields when
+`experimental.OneHDLInterfaces = 1`. The CLI also accepts `--check-interfaces`
+with the same XPR and target options. It prints the same JSON and exits
+0 for `matched`, 1 for `mismatch`, or 2 for `partial`, `none` or input failure.
+Ordinary `--design` retains its original exit behavior.
+
+* `interfaceStatus` is independent of structural `completeness`. Warnings
+  take precedence over incomplete results. Inspect every finding even if
+  some checks succeeded. `none` means no applicable checks.
+* `interfaceChecks[].edge` indexes `edges`. `interfaceDiagnostics` includes
+  a zero-based source index, UTF-16 range, code, severity and message.
+  File-level BSC checks have a null edge. Resolve locations using the same
+  report's `sourceUris` and discard results when the snapshot changes.
+* Named, implicit SV and positional associations support generic/parameter
+  defaults, overrides, missing required inputs, unknown and repeated names,
+  direction conflicts, sized literals, simple signals and packed ranges.
+  VHDL formal names fold ASCII case. Component declarations match RTL names
+  exactly. Unconnected inputs are interface warnings even when a tool permits
+  them. Output ports may be left open.
+* Integer expressions support decimal literals, names, parentheses and
+  checked `+ - * /`. Only values shared across incoming instances propagate.
+  Widths that depend on unsupported expressions, wildcards or conflicting
+  values produce informational findings. Package-defined components,
+  complex types, macro expansion, per-instance elaboration and full language
+  conversion rules remain outside the checker.
+
+### BSC output
+
+Include both the BSV package and its generated Verilog in the active source
+lists. The checker never starts BSC. For an exported `(* synthesize *)`
+module, `bsvRtl` lists the source node, exact-name RTL candidates, selected
+node, file digests and status. A match requires a unique single-module file
+with a recognizable BSC header and port table. Names, directions and sizes
+are compared against the parsed RTL. Instances using that RTL are checked
+even when both endpoints are Verilog. Explicit BVI clock and reset pins
+must be single-bit inputs. Missing, modified, ambiguous and unverified
+outputs remain visible. The header is structural evidence only.
+
+After a trusted generation, review `bsvRtlBaseline` and optionally save that
+object as `bsv-rtl.lock.json` in the root. Use a temporary file so shell
+redirection cannot truncate an existing baseline during inspection.
+
+```sh
+one-hdl-lsp --design | jq -e '.bsvRtlBaseline | select(length > 0)' > baseline.tmp
+```
+
+Review the pairs before renaming the file. Paths are compared as data.
+A baseline pins the selected source and output bytes by SHA-256. Changes
+produce `bsc-stale`. It cannot authenticate the generator or detect changes
+in transitive packages, flags or tool versions. Regenerate independently
+before accepting a new baseline. Run the [protocol test](crates/hdl-lsp/tests/interfaces_smoke.py)
+with `ONE_HDL_TEST_COMPILERS=1` and BSC on PATH or set `ONE_HDL_BSC` to its
+absolute path to exercise a fresh build.
 
 ## External tools (development)
 

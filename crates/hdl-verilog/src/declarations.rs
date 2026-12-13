@@ -102,6 +102,31 @@ fn type_node(n: Node<'_>) -> Option<Node<'_>> {
     result
 }
 
+pub(super) fn local_type(src: &Source, assignment: Node<'_>) -> Option<String> {
+    let list = assignment.parent()?;
+    let decl = list.parent()?;
+    if !matches!(decl.kind(), "data_declaration" | "net_declaration")
+        || !dimensions(src, assignment.named_child(0)?).is_empty()
+    {
+        return None;
+    }
+    let mut parent = decl.parent()?;
+    while matches!(
+        parent.kind(),
+        "module_item" | "module_or_generate_item" | "package_or_generate_item_declaration"
+    ) {
+        parent = parent.parent()?;
+    }
+    if parent.kind() != "module_declaration" {
+        return None;
+    }
+    Some(
+        src.text()[decl.start_byte()..list.start_byte()]
+            .trim()
+            .to_owned(),
+    )
+}
+
 impl Port {
     fn update_type(&mut self, src: &Source, header: Node<'_>) {
         if header.kind() == "interface_port_header" {

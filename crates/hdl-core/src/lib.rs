@@ -1,3 +1,4 @@
+pub mod interface;
 use lsp_types::*;
 use std::{
     collections::{BTreeMap, HashMap},

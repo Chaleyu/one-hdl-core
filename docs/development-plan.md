@@ -2,11 +2,11 @@
 
 2026-12-13 · 基线为 1.0.0 预发布版 `6a817f8` · 下文按交付顺序排序，未排定发布日期。
 
-**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
+**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。M17 增加跨语言接口检查和 BSC 生成 RTL 核对。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
 
 ## 本轮进度
 
-按要求跳过 P0，M1–M16 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `4e5d532` 的本地 M16 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
+按要求跳过 P0，M1–M17 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `e9b281d` 的本地 M17 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
 
 | 里程碑 | 可用入口 | 验收证据 |
 | --- | --- | --- |
@@ -27,6 +27,7 @@
 | M14 | [两端工程诊断](../README.md#editor-project-diagnostics-development)、`OneHDLProjectDiagnostics = 1` | [诊断回归](../crates/hdl-lsp/tests/diagnostics_smoke.py)比对显式报告与保存通知，覆盖同名工程、并发编译器、未保存修改和旧任务取消 |
 | M15 | [GHDL 与 BSC](../README.md#ghdl-and-bsc-projects)、`OneHDL/compilerProject` | [多语言编译回归](../crates/hdl-lsp/tests/compilers_smoke.py)覆盖跨库、包依赖、宏、清单、缓冲区与保存诊断 |
 | M16 | [混合工程](../README.md#mixed-hdl-projects-development)、`--design`、`OneHDL/design` 与标准调用层次 | [XPR 样例](../fixtures/mixed/chip.xpr)和[协议回归](../crates/hdl-lsp/tests/design_smoke.py)覆盖三种语言、同名候选、循环、跨根隔离与未保存修改 |
+| M17 | [接口检查](../README.md#cross-language-interface-checks-development)、`--check-interfaces` 与 `OneHDLInterfaces = 1` | [双向样例](../fixtures/interfaces)和[协议回归](../crates/hdl-lsp/tests/interfaces_smoke.py)覆盖映射、参数传播、端口冲突、BSC 生成物与基线失效 |
 
 局部查找覆盖模块和块内的直接信号引用，成员引用限于显式命名连接。复杂层次、任务和函数内部的语义尚未覆盖。Testbench 预留时钟、复位和激励，接口和必填参数可能需要手工补齐。声明头带预处理标记时，生成请求保守拒绝。支持 `documentChanges` 的客户端可按文档版本应用编辑，旧客户端需自行复核。
 
@@ -297,11 +298,19 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 - [x] 扩展 [BSV 语法](../grammars/tree-sitter-bsv/grammar.js)，从语法树提取 `synthesize` 属性、直接构造器绑定、BVI 外部模块名与默认时钟复位声明。样例同时经过 BSC 和语法树回归检查。复杂 BVI 方法映射与调度声明仍需扩展。
 - [x] [层次图](../crates/hdl-project/src/hierarchy.rs)记录源码位置、包依赖、实体和架构、组件、构造器、综合模块和 BVI。区分已找到的唯一结构候选、歧义和未解析引用，报告环路，包导入不进入实例树。
 - [x] [统一服务](../crates/hdl-lsp/src/design.rs)提供 `--design`、`--xpr`、`--target` 和 `OneHDL/design`。结合磁盘与打开的缓冲区计算摘要。标准 LSP 调用层次检查快照。VS Code 提供混合层次浏览命令，Zed 复用统一服务的调用层次。
-- [ ] 用实际厂商工程核对 Vivado 编译顺序、多个运行配置、IP、Block Design 和网表。后续验证参数展开、端口与类型兼容、BSV 生成 RTL 对照、Linux、Windows 和远程宿主。
+- [ ] 用实际厂商工程核对 Vivado 编译顺序、多个运行配置、IP、Block Design 和网表。M17 已补充静态接口与生成物对照。完整参数展开、类型兼容和多平台验收仍待完成。
 
 **本机复测**　2026-12-13，macOS arm64。48 项 Rust 测试、16 组协议测试、格式、Clippy、归档和许可校验通过。原生 XPR、文件清单与 VS Code 输入一致性检查通过。用 GHDL 6.1.0 和 BSC 2026.07.1 复测打包服务。本机未安装 Vivado。
 
 **验证范围**　[混合工程样例](../fixtures/mixed)包含两条通向同一 Verilog 叶模块的路径，一条经过 VHDL 实体、架构和组件，另一条经过 BSV 综合模块、构造器和 BVI。回归检查设计与仿真切换、跨库、重名、递归、嵌套工作区、清单越界、快照失效和关闭恢复。GHDL 与 BSC 各自检查投影后的源码。当前结果仅表示静态结构，不证明混合语言设计已完成展开、综合或仿真。
+
+## M17 · 跨语言接口一致性与 BSV 生成 RTL
+
+- [x] [公共检查器](../crates/hdl-core/src/interface.rs)区分调用端和目标端，检查命名、位置、隐式连接、重复与缺失映射，比较组件声明与实现的方向、位宽。识别输入接到输出驱动、必填 Generic 缺失和部分类型冲突。
+- [x] [设计报告](../crates/hdl-lsp/src/design/interfaces.rs)沿已解析实例传递参数，合并多处调用的共同值。无法求值时保留提示。CLI 和 LSP 共用工程、打开缓冲区、快照和 UTF-16 位置。VS Code 混合层次显示问题入口，标准调用层次附带接口摘要。
+- [x] 对照 BVI 显式时钟与复位、综合模块、BSC 文件头端口表和解析后的 RTL。可选 `bsv-rtl.lock.json` 固定配对路径和两份文件的 SHA-256。默认只验证结构。编译器由用户或测试显式执行。
+- [x] 2026-12-13 在 macOS arm64 上通过格式、Clippy、49 项 Rust 测试、17 组协议测试、打包摘要和工程一致性验证。用 BSC 2026.07.1 重新生成 `mkWrapper.v`，回归端口表冲突、手写同名文件、重复候选、编辑覆盖和磁盘基线失效。
+- [ ] 后续扩展逐实例参数展开、复杂表达式、包级组件、BSV 方法握手和传递依赖摘要。继续用厂商工程、Linux、Windows 和远程宿主交叉验证。当前检查无法判定完整综合或仿真等价性。
 
 ## 后续工作与启动条件
 

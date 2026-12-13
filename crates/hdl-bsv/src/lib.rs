@@ -198,3 +198,4 @@ mod tests {
 }
 
 pub mod design;
+pub mod rtl;

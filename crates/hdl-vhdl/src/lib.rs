@@ -12,8 +12,19 @@ pub struct Vhdl {
     pub packages: Vec<(String, Range)>,
     pub imports: Vec<(String, String, Range)>,
     /// Component binding is a candidate for the mixed design, separate from direct entity navigation.
-    pub components: Vec<(Range, String, String, Range)>,
+    pub components: Vec<ComponentCall>,
+    pub declarations: Vec<(Range, Entity)>,
+    pub signals: Vec<(Range, String, String)>,
     pub architectures: Vec<Architecture>,
+}
+
+pub struct ComponentCall {
+    pub owner: Range,
+    pub label: String,
+    pub target: String,
+    pub selection: Range,
+    pub parameters: Vec<hdl_core::interface::Actual>,
+    pub ports: Vec<hdl_core::interface::Actual>,
 }
 
 #[derive(Serialize)]
@@ -97,6 +108,7 @@ fn interfaces(
     };
     let mut items = Vec::new();
     let Some(list) = child(entity, "entity_head")
+        .or_else(|| child(entity, "component_body"))
         .and_then(|head| child(head, clause))
         .and_then(|c| child(c, "interface_list"))
     else {
@@ -144,6 +156,26 @@ fn interfaces(
         }
     }
     items
+}
+
+fn actuals(src: &Source, n: Node<'_>, kind: &str) -> Vec<hdl_core::interface::Actual> {
+    let Some(list) = child(n, kind).and_then(|m| child(m, "association_list")) else {
+        return vec![];
+    };
+    children(list)
+        .enumerate()
+        .filter_map(|(slot, assoc)| {
+            let mut parts = children(assoc);
+            let first = parts.next()?;
+            let expression = parts.next();
+            Some(hdl_core::interface::Actual {
+                slot,
+                range: src.range(first),
+                name: expression.map(|_| src.slice(first).to_owned()),
+                expression: src.slice(expression.unwrap_or(first)).trim().into(),
+            })
+        })
+        .collect()
 }
 
 fn formals(src: &Source, n: Node<'_>, kind: &str) -> Vec<Formal> {
@@ -274,6 +306,35 @@ impl Analysis for Vhdl {
                 });
                 symbols.push(symbol);
             }
+            "component_declaration" | "signal_declaration"
+                if n.parent().is_some_and(|p| p.kind() == "architecture_head") =>
+            {
+                let Some(owner) = self.architectures.last() else {
+                    return;
+                };
+                if let Some(name) = field(n, "component") {
+                    self.declarations.push((
+                        owner.selection,
+                        Entity {
+                            name: src.slice(name).into(),
+                            selection: src.range(name),
+                            range: src.range(n),
+                            generics: interfaces(src, n, true, &mut vec![]),
+                            ports: interfaces(src, n, false, &mut vec![]),
+                        },
+                    ));
+                } else if let (Some(names), Some(ty)) =
+                    (child(n, "identifier_list"), child(n, "subtype_indication"))
+                {
+                    for name in children(names) {
+                        self.signals.push((
+                            owner.selection,
+                            src.slice(name).into(),
+                            src.slice(ty).into(),
+                        ));
+                    }
+                }
+            }
             "component_instantiation_statement" => {
                 let (Some(owner), Some(symbol)) =
                     (self.architectures.last_mut(), symbols.last_mut())
@@ -292,12 +353,14 @@ impl Analysis for Vhdl {
                         }),
                     ) {
                         if children(component).count() == 1 {
-                            self.components.push((
-                                owner.selection,
-                                src.slice(label).into(),
-                                src.slice(component).into(),
-                                src.range(component),
-                            ));
+                            self.components.push(ComponentCall {
+                                owner: owner.selection,
+                                label: src.slice(label).into(),
+                                target: src.slice(component).into(),
+                                selection: src.range(component),
+                                parameters: actuals(src, n, "generic_map_aspect"),
+                                ports: actuals(src, n, "port_map_aspect"),
+                            });
                         }
                     }
                 }

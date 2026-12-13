@@ -9,6 +9,7 @@ use tree_sitter::Node;
 pub struct Locals {
     declarations: Vec<(Binding, Range)>,
     uses: Vec<Binding>,
+    pub signals: Vec<(String, String)>,
 }
 
 impl Locals {
@@ -59,6 +60,9 @@ impl Locals {
         };
         if declaration {
             if let Some(scope) = scope {
+                if let Some(ty) = super::declarations::local_type(src, parent) {
+                    self.signals.push((binding.name.clone(), ty));
+                }
                 self.declarations.push((binding, scope))
             }
         } else {

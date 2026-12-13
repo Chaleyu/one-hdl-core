@@ -37,7 +37,7 @@ fn run_tool(project: bool) -> io::Result<i32> {
 
 fn main() {
     match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
-        Some("--design") => {
+        Some(mode @ ("--design" | "--check-interfaces")) => {
             let mut args = env::args().skip(2);
             let mut target = "design".to_owned();
             let mut xpr = None;
@@ -46,13 +46,22 @@ fn main() {
                     ("--target", Some(value)) => target = value,
                     ("--xpr", Some(value)) => xpr = Some(PathBuf::from(value)),
                     _ => {
-                        eprintln!("Usage: --design [--xpr path] [--target design|simulation]");
+                        eprintln!("Usage: --design|--check-interfaces [--xpr path] [--target design|simulation]");
                         std::process::exit(2);
                     }
                 }
             }
             match env::current_dir().and_then(|root| hdl_lsp::inspect_design(&root, xpr, &target)) {
-                Ok(report) => println!("{}", serde_json::to_string(&report).unwrap()),
+                Ok(report) => {
+                    println!("{}", serde_json::to_string(&report).unwrap());
+                    if mode == "--check-interfaces" {
+                        std::process::exit(match report.interfaces.interface_status {
+                            "mismatch" => 1,
+                            "matched" => 0,
+                            _ => 2,
+                        });
+                    }
+                }
                 Err(e) => {
                     eprintln!("{e}");
                     std::process::exit(2);

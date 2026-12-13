@@ -16,6 +16,7 @@ pub struct Module {
     pub selection: Range,
     pub range: Range,
     pub synthesized: bool,
+    pub pins: Vec<(String, Range)>,
     pub foreign: Option<(String, Range)>,
     pub instances: Vec<(String, String, Range)>,
 }
@@ -47,6 +48,7 @@ impl Design {
                     selection: src.range(name),
                     range: src.range(n),
                     synthesized: false,
+                    pins: vec![],
                     foreign: None,
                     instances: vec![],
                 };
@@ -54,6 +56,13 @@ impl Design {
                 for child in n.named_children(&mut cursor) {
                     match child.kind() {
                         "synthesize_attribute" => module.synthesized = true,
+                        "bvi_clock_declaration" => {
+                            if let Some(pin) =
+                                child.named_child(1).filter(|id| id.kind() == "identifier")
+                            {
+                                module.pins.push(ident(pin));
+                            }
+                        }
                         "bvi_import" => {
                             module.foreign =
                                 Some(ident(child.child_by_field_name("foreign").unwrap_or(name)))

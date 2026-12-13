@@ -15,7 +15,7 @@ const PROJECT_SCHEMA: u32 = 1;
 
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({
-        "OneHDLDesign":1, "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
+        "OneHDLInterfaces":1, "OneHDLDesign":1, "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
         "OneHDLGenerate": 1, "OneHDLChisel": 1, "OneHDLSpinalHDL": 1,
         "OneHDLEditorMap": 1, "OneHDLSourceMap": 1, "OneHDLSpinalHDLSourceMap": 1
     })
