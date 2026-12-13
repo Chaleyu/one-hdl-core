@@ -17,6 +17,14 @@ fn parser_corpus() {
         .unwrap();
     for (source, errors) in [
         (include_str!("../examples/counter.bsv"), false),
+        (
+            include_str!("../../../fixtures/mixed/rtl/Wrapper.bsv"),
+            false,
+        ),
+        (
+            "import \"BVI\" leaf = module mkLeaf(Empty); default_clock ; endmodule",
+            true,
+        ),
         ("package A; // 中文\nendpackage", false),
         (
             "package A; interface X; method Action y(); endinterface endpackage",

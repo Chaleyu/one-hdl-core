@@ -36,6 +36,9 @@ Covered: package/module/interface/typeclass/instance, imports/exports,
 typedefs, functions, methods, rules, begin/if/case/for/while/return,
 assignments, operators, calls, field access, indexing, concatenation, casts,
 type applications, comments, strings, and common literal forms.
+The mixed design fixture also covers the synthesize attribute, direct
+constructor bindings and BVI wrappers with default clock and reset clauses.
+Complex BVI method mappings and schedules remain outside this subset.
 
 Not yet complete: the full official type system and scheduling annotations,
 every attribute/proviso form, and every corner of the reference BNF. Unknown

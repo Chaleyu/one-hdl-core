@@ -1,8 +1,7 @@
-//! Structural module bindings. The grammar recovers around BVI declarations
-//! and attributes, so scan their tokens without interpreting method bodies.
-use lsp_types::{Position, Range};
-use regex::Regex;
-use std::sync::LazyLock;
+//! Design declarations and direct constructor bindings from the BSV tree.
+use hdl_core::Source;
+use lsp_types::Range;
+use tree_sitter::Node;
 
 #[derive(Default)]
 pub struct Design {
@@ -10,6 +9,7 @@ pub struct Design {
     pub imports: Vec<(String, Range)>,
     pub modules: Vec<Module>,
 }
+
 pub struct Module {
     pub name: String,
     pub package: Option<String>,
@@ -20,113 +20,93 @@ pub struct Module {
     pub instances: Vec<(String, String, Range)>,
 }
 
-static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)//[^\n]*|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*(?:"|$)|[a-zA-Z_][a-zA-Z0-9_$]*|<-|::|\(\*|\*\)|\S"#).unwrap()
-});
-
-pub fn extract(text: &str) -> Design {
-    let mut result = Design::default();
-    let mut package = None;
-    let mut active: Option<Module> = None;
-    let mut previous = Vec::<(&str, Range)>::new();
-    let mut pos = Position::default();
-    let mut offset = 0;
-    let advance = |pos: &mut Position, s: &str| {
-        for c in s.chars() {
-            if c == '\n' {
-                pos.line += 1;
-                pos.character = 0;
-            } else {
-                pos.character += c.len_utf16() as u32;
-            }
-        }
-    };
-    let identifier = |s: &str| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
-    for token in TOKENS.find_iter(text) {
-        let s = token.as_str();
-        advance(&mut pos, &text[offset..token.start()]);
-        let start = pos;
-        advance(&mut pos, s);
-        offset = token.end();
-        if s.starts_with("//") || s.starts_with("/*") {
-            continue;
-        }
-        let range = Range::new(start, pos);
-        if s == "endmodule" {
-            if let Some(mut m) = active.take() {
-                m.range.end = pos;
-                result.modules.push(m);
-            }
-            previous.clear();
-        } else if s == "endpackage" {
-            package = None;
-            previous.clear();
-        } else if identifier(s) {
-            match previous.as_slice() {
-                [.., ("package", _)] => {
-                    package = Some(s.to_owned());
-                    result.packages.push((s.into(), range));
+impl Design {
+    pub(super) fn visit(&mut self, src: &Source, n: Node<'_>) {
+        let ident = |node: Node<'_>| (src.slice(node).to_owned(), src.range(node));
+        match n.kind() {
+            "package_declaration" | "import_declaration" | "module_declaration" => {
+                let Some(name) = super::decl_name(n).filter(|id| !id.is_missing()) else {
+                    return;
+                };
+                if n.kind() == "package_declaration" {
+                    self.packages.push(ident(name));
+                    return;
                 }
-                [.., ("import", _)] => result.imports.push((s.into(), range)),
-                [prefix @ .., ("module", keyword)] => {
-                    let foreign = match prefix {
-                        [.., ("import", _), ("\"BVI\"", _), (name, r), ("=", _)]
-                            if identifier(name) =>
-                        {
-                            Some(((*name).to_string(), *r))
+                if n.kind() == "import_declaration" {
+                    self.imports.push(ident(name));
+                    return;
+                }
+                let package = n
+                    .parent()
+                    .filter(|p| p.kind() == "package_declaration")
+                    .and_then(super::decl_name)
+                    .map(|p| src.slice(p).to_owned());
+                let mut module = Module {
+                    name: src.slice(name).into(),
+                    package,
+                    selection: src.range(name),
+                    range: src.range(n),
+                    synthesized: false,
+                    foreign: None,
+                    instances: vec![],
+                };
+                let mut cursor = n.walk();
+                for child in n.named_children(&mut cursor) {
+                    match child.kind() {
+                        "synthesize_attribute" => module.synthesized = true,
+                        "bvi_import" => {
+                            module.foreign =
+                                Some(ident(child.child_by_field_name("foreign").unwrap_or(name)))
                         }
-                        [.., ("import", _), ("\"BVI\"", _)] => Some((s.into(), range)),
-                        _ => None,
-                    };
-                    let synthesized = prefix.last().is_some_and(|t| t.0 == "*)")
-                        && prefix
-                            .iter()
-                            .rev()
-                            .take_while(|t| t.0 != "(*")
-                            .any(|t| t.0 == "synthesize");
-                    active = Some(Module {
-                        name: s.into(),
-                        package: package.clone(),
-                        selection: range,
-                        range: Range::new(keyword.start, pos),
-                        synthesized,
-                        foreign,
-                        instances: vec![],
-                    });
-                }
-                [.., (label, _), ("<-", _)] if identifier(label) && s.starts_with("mk") => {
-                    if let Some(m) = &mut active {
-                        m.instances.push(((*label).into(), s.into(), range));
+                        "var_declaration" | "let_declaration"
+                            if child
+                                .child_by_field_name("binding")
+                                .is_some_and(|b| b.kind() == "<-") =>
+                        {
+                            let (Some(label), Some(value)) =
+                                (super::decl_name(child), child.child_by_field_name("value"))
+                            else {
+                                continue;
+                            };
+                            let target = if value.kind() == "call_expression" {
+                                value.named_child(0)
+                            } else {
+                                Some(value)
+                            };
+                            if let Some(id) = target.filter(|t| {
+                                t.kind() == "identifier" && src.slice(*t).starts_with("mk")
+                            }) {
+                                module.instances.push((
+                                    src.slice(label).into(),
+                                    src.slice(id).into(),
+                                    src.range(id),
+                                ));
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                _ => {}
+                self.modules.push(module);
             }
-        }
-        if s == ";" {
-            previous.clear();
-        } else {
-            if previous.len() == 32 {
-                previous.remove(0);
-            }
-            previous.push((s, range));
+            _ => {}
         }
     }
-    result
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn packages_attributes_and_bvi() {
-        let d = super::extract(
-            r#"package X; import Types::*;
+        let source = r#"package X; import Types::*;
         // module fake(); endmodule
         import "BVI" rtl = module mkForeign(Empty); endmodule
         (* synthesize *) module mkTop(Empty);
             let child <- mkForeign();
             let str = "module hidden(); endmodule";
-        endmodule endpackage"#,
-        );
+        endmodule endpackage"#;
+        let (doc, diagnostics) = hdl_core::Document::<crate::Bsv>::parse(source.into(), 1).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let d = doc.analysis.design;
         assert_eq!(d.modules.len(), 2);
         assert_eq!(d.modules[0].foreign.as_ref().unwrap().0, "rtl");
         assert!(d.modules[1].synthesized);

@@ -8,7 +8,9 @@ use lsp_types::{
 use tree_sitter::Node;
 
 #[derive(Default)]
-pub struct Bsv;
+pub struct Bsv {
+    pub design: design::Design,
+}
 
 impl Analysis for Bsv {
     const DIALECT: &'static str = "BSV";
@@ -17,6 +19,7 @@ impl Analysis for Bsv {
         tree_sitter_bsv::LANGUAGE.into()
     }
     fn visit(&mut self, src: &Source, n: Node<'_>, symbols: &mut Vec<DocumentSymbol>) {
+        self.design.visit(src, n);
         let kind = symbol_kind(n.kind());
         if kind != SymbolKind::NULL {
             if let Some(name) = decl_name(n) {

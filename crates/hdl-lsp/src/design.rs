@@ -183,7 +183,16 @@ fn build(
                 }
                 add_vhdl(&mut graph, id, &doc.analysis);
             }
-            Some(Family::Bsv) => add_bsv(&mut graph, id, hdl_bsv::design::extract(text)),
+            Some(Family::Bsv) => {
+                let (doc, _) = Document::<Bsv>::parse(text.to_owned(), 0)
+                    .ok_or_else(|| invalid("BSV parse failed"))?;
+                if doc.source().has_errors() {
+                    input
+                        .issues
+                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                }
+                add_bsv(&mut graph, id, doc.analysis.design);
+            }
             None => return Err(invalid("Unknown source language")),
         }
         if graph.nodes.len() + graph.edges.len() > 100_000 {

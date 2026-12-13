@@ -295,7 +295,6 @@ version = "1.0.0"
 dependencies = [
  "hdl-core",
  "lsp-types",
- "regex",
  "tree-sitter",
  "tree-sitter-bsv",
 ]

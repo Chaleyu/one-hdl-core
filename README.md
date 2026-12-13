@@ -166,7 +166,7 @@ live source buffers. Treat all indices as local to the returned snapshot.
 
 These are static candidates. VHDL names use ASCII case folding. Native
 same-library targets take precedence. A BSV module needs an explicit
-`synthesize` attribute for an SV instance to find it. BSV token analysis
+`synthesize` attribute for an SV instance to find it. BSV Tree-sitter analysis
 covers simple `mk*` constructor binds, imports and BVI wrappers. Component
 binding, generated names, preprocessing, type and port compatibility,
 Vivado run configuration and elaboration require independent verification.

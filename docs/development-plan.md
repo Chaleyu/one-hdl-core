@@ -294,6 +294,7 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 
 - [x] 将 `ProjectInput`、`Unit`、语言分类和输入限额迁至 `hdl-project`。旧版 SV 图和编译报告保持兼容。未显式设置的库保留原摘要表示，查找时按 `work` 处理。
 - [x] [Vivado 导入](../crates/hdl-project/src/vivado.rs)静态读取 XPR，区分设计与仿真文件集、顶层、逻辑库、宏和包含目录。只读取当前工程内的常规文件。根目录唯一 XPR 优先，无 XPR 时合并三种文件清单或扫描结果。XPR 未列 BSV 时支持额外的 `bsv.f`。
+- [x] 扩展 [BSV 语法](../grammars/tree-sitter-bsv/grammar.js)，从语法树提取 `synthesize` 属性、直接构造器绑定、BVI 外部模块名与默认时钟复位声明。样例同时经过 BSC 和语法树回归检查。复杂 BVI 方法映射与调度声明仍需扩展。
 - [x] [层次图](../crates/hdl-project/src/hierarchy.rs)记录源码位置、包依赖、实体和架构、组件、构造器、综合模块和 BVI。区分已找到的唯一结构候选、歧义和未解析引用，报告环路，包导入不进入实例树。
 - [x] [统一服务](../crates/hdl-lsp/src/design.rs)提供 `--design`、`--xpr`、`--target` 和 `OneHDL/design`。结合磁盘与打开的缓冲区计算摘要。标准 LSP 调用层次检查快照。VS Code 提供混合层次浏览命令，Zed 复用统一服务的调用层次。
 - [ ] 用实际厂商工程核对 Vivado 编译顺序、多个运行配置、IP、Block Design 和网表。后续验证参数展开、端口与类型兼容、BSV 生成 RTL 对照、Linux、Windows 和远程宿主。

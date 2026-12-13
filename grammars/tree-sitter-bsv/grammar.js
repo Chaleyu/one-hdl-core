@@ -43,12 +43,24 @@ module.exports = grammar({
     ),
 
     module_declaration: $ => seq(
+      choice(
+        seq(optional($.synthesize_attribute), $._module_header, repeat($._item)),
+        seq($.bvi_import, $._module_header, repeat($.bvi_clock_declaration)),
+      ),
+      'endmodule',
+      optional(seq(':', field('module_name', $.identifier))),
+    ),
+
+    _module_header: $ => seq(
       'module', field('name', $.identifier),
       optional($.module_parameters),
       optional($.port_list), ';',
-      repeat($._item),
-      'endmodule',
-      optional(seq(':', field('module_name', $.identifier))),
+    ),
+    synthesize_attribute: $ => seq('(*', 'synthesize', '*)'),
+    bvi_import: $ => seq('import', '"BVI"', optional(seq(field('foreign', $.identifier), '='))),
+    bvi_clock_declaration: $ => seq(
+      choice('default_clock', 'default_reset'), $.identifier,
+      optional(seq('(', $.identifier, ')')), ';',
     ),
 
     interface_declaration: $ => seq(
@@ -83,12 +95,12 @@ module.exports = grammar({
 
     var_declaration: $ => seq(
       $.type, field('name', $.identifier),
-      optional(seq(choice('=', '<-'), $._expression)),
+      optional(seq(field('binding', choice('=', '<-')), field('value', $._expression))),
       ';',
     ),
     let_declaration: $ => seq(
       'let', field('name', $.identifier), optional(seq(':', $.type)),
-      '=', $._expression, ';',
+      field('binding', choice('=', '<-')), field('value', $._expression), ';',
     ),
 
     function_declaration: $ => seq(
