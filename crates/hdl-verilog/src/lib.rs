@@ -1,0 +1,298 @@
+//! Structural Verilog/SV analysis. No preprocessing or elaboration.
+use hdl_core::{Analysis, Source};
+use lsp_types::{DocumentSymbol, Position, Range, SymbolKind};
+use tree_sitter::Node;
+
+#[derive(Default)]
+pub struct Verilog {
+    pub modules: Vec<Module>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Module {
+    pub name: String,
+    pub selection: Range,
+    pub range: Range,
+    pub parameters: Vec<String>,
+    pub ports: Vec<String>,
+    pub instances: Vec<Instance>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instance {
+    pub generated: bool,
+    pub target: String,
+    pub target_range: Range,
+    pub name: String,
+    pub range: Range,
+    pub selection: Range,
+    pub connected: Vec<String>,
+    /// Whitespace between empty parentheses, safe to replace without touching overrides.
+    pub empty: Option<Range>,
+}
+
+pub fn contains(range: Range, p: Position) -> bool {
+    range.start <= p && p < range.end
+}
+
+impl Module {
+    pub fn connections(&self, indent: &str) -> String {
+        self.ports
+            .iter()
+            .map(|name| format!(".{name}({name})"))
+            .collect::<Vec<_>>()
+            .join(&format!(",\n{indent}    "))
+    }
+
+    pub fn instantiate(&self) -> String {
+        let params = if self.parameters.is_empty() {
+            String::new()
+        } else {
+            let assignments = self
+                .parameters
+                .iter()
+                .map(|p| format!(".{p}({p})"))
+                .collect::<Vec<_>>()
+                .join(",\n    ");
+            format!(" #(\n    {assignments}\n)")
+        };
+        let ports = if self.ports.is_empty() {
+            String::new()
+        } else {
+            format!("\n    {}\n", self.connections(""))
+        };
+        format!("{}{params} u_{}({ports});", self.name, self.name)
+    }
+}
+
+fn child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    let mut c = node.walk();
+    let result = node.named_children(&mut c).find(|n| n.kind() == kind);
+    result
+}
+
+fn identifier(src: &Source, n: Node<'_>) -> Option<String> {
+    match n.kind() {
+        "simple_identifier" if !n.is_missing() => Some(src.slice(n).into()),
+        "escaped_identifier" => Some(format!("{} ", src.slice(n).trim_end())),
+        _ => None,
+    }
+}
+
+impl Analysis for Verilog {
+    const SOURCE: &'static str = "one-verilog-lsp";
+    const DIALECT: &'static str = "Verilog/SystemVerilog";
+    fn language() -> tree_sitter::Language {
+        tree_sitter_systemverilog::LANGUAGE.into()
+    }
+
+    fn visit(&mut self, src: &Source, n: Node<'_>, symbols: &mut Vec<DocumentSymbol>) {
+        match n.kind() {
+            "module_declaration" => {
+                let Some(header) =
+                    child(n, "module_ansi_header").or_else(|| child(n, "module_nonansi_header"))
+                else {
+                    return;
+                };
+                let Some(name) = header
+                    .child_by_field_name("name")
+                    .filter(|n| !n.is_missing())
+                else {
+                    return;
+                };
+                symbols.push(src.symbol(n, name, SymbolKind::MODULE));
+                self.modules.push(Module {
+                    name: src.slice(name).into(),
+                    selection: src.range(name),
+                    range: src.range(n),
+                    parameters: vec![],
+                    ports: vec![],
+                    instances: vec![],
+                });
+            }
+            "ansi_port_declaration"
+            | "port"
+            | "param_assignment"
+            | "type_assignment"
+            | "hierarchical_instance" => {
+                let start = src.range(n).start;
+                let Some(module) = self
+                    .modules
+                    .iter_mut()
+                    .rev()
+                    .find(|m| contains(m.range, start))
+                else {
+                    return;
+                };
+
+                match n.kind() {
+                    "ansi_port_declaration" | "port" => {
+                        let name = n
+                            .child_by_field_name("port_name")
+                            .or_else(|| n.named_child(0));
+                        if let Some(id) = name.and_then(|name| identifier(src, name)) {
+                            module.ports.push(id)
+                        }
+                    }
+                    "param_assignment" | "type_assignment" => {
+                        // Exclude localparams, function parameters and generate-local declarations.
+                        let mut parent = n.parent();
+                        while let Some(p) = parent {
+                            match p.kind() {
+                                "module_declaration" => break,
+                                "list_of_param_assignments"
+                                | "list_of_type_assignments"
+                                | "type_parameter_declaration"
+                                | "parameter_declaration"
+                                | "parameter_port_declaration"
+                                | "parameter_port_list"
+                                | "module_ansi_header"
+                                | "module_nonansi_header"
+                                | "module_item" => parent = p.parent(),
+                                _ => return,
+                            }
+                        }
+                        if let Some(id) = n.named_child(0).and_then(|name| identifier(src, name)) {
+                            module.parameters.push(id)
+                        }
+                    }
+                    _ => {
+                        if let Some(instance) = instance(src, n) {
+                            module.instances.push(instance)
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn instance(src: &Source, n: Node<'_>) -> Option<Instance> {
+    let parent = n.parent()?;
+    if parent.kind() != "module_instantiation" {
+        return None;
+    }
+    let target = parent.child_by_field_name("instance_type")?;
+    let name = child(n, "name_of_instance")?.child_by_field_name("instance_name")?;
+    let connected = child(n, "list_of_port_connections")
+        .map(|list| {
+            let mut cursor = list.walk();
+            list.named_children(&mut cursor)
+                .filter_map(|c| c.child_by_field_name("port_name"))
+                .map(|p| src.slice(p).into())
+                .collect()
+        })
+        .unwrap_or_default();
+    let empty = child_token(n, "(")
+        .zip(child_token(n, ")"))
+        .and_then(|(open, close)| {
+            (!n.has_error()
+                && src.text()[open.end_byte()..close.start_byte()]
+                    .trim()
+                    .is_empty())
+            .then(|| Range::new(src.range(open).end, src.range(close).start))
+        });
+    let mut enclosing = parent.parent();
+    let mut generated = false;
+    while let Some(node) = enclosing {
+        match node.kind() {
+            "module_declaration" => break,
+            "generate_region"
+            | "generate_block"
+            | "loop_generate_construct"
+            | "if_generate_construct"
+            | "case_generate_construct" => {
+                generated = true;
+                break;
+            }
+            _ => enclosing = node.parent(),
+        }
+    }
+    Some(Instance {
+        generated,
+        target: src.slice(target).into(),
+        target_range: src.range(target),
+        name: src.slice(name).into(),
+        selection: src.range(name),
+        range: src.range(n),
+        connected,
+        empty,
+    })
+}
+
+fn child_token<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    let mut cursor = node.walk();
+    let result = node.children(&mut cursor).find(|n| n.kind() == kind);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hdl_core::Document;
+
+    fn parse(s: &str) -> Module {
+        let (doc, errors) = Document::<Verilog>::parse(s.into(), 1).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        doc.analysis.modules.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn ansi() {
+        let m = parse(
+            "module foo #(parameter int W=8, X=2, parameter Y=W+1)
+            (input logic [W-1:0] a,b,output reg c);
+            localparam Z=3;
+            bar #(.W(W)) u(.a(a)),v();
+        endmodule",
+        );
+        assert_eq!(m.parameters, ["W", "X", "Y"]);
+        assert_eq!(m.ports, ["a", "b", "c"]);
+        assert_eq!(m.instances.len(), 2);
+        assert_eq!(m.instances[0].connected, ["a"]);
+        assert!(m.instances[0].empty.is_none());
+        assert!(m.instances[1].empty.is_some());
+        assert_eq!(m.instances[1].name, "v");
+        assert_eq!(m.instances[1].target, "bar");
+        let top = parse(&format!("module top; {} endmodule", m.instantiate()));
+        assert_eq!(top.instances[0].connected, m.ports);
+    }
+    #[test]
+    fn legacy() {
+        let m = parse("module foo(a,b,c); parameter W=1; input a,b; output c; bar u(); endmodule");
+        assert_eq!(m.ports, ["a", "b", "c"]);
+        assert_eq!(m.parameters, ["W"]);
+        assert_eq!(m.instances[0].target, "bar");
+    }
+}
+
+#[cfg(test)]
+mod edits {
+    use super::*;
+    use hdl_core::Document;
+    use lsp_types::TextDocumentContentChangeEvent;
+
+    #[test]
+    fn incremental_index_matches_reparse() {
+        let (doc, _) =
+            Document::<Verilog>::parse("/*🚀*/ module a; leaf u(); endmodule".into(), 1).unwrap();
+        let edit = TextDocumentContentChangeEvent {
+            range: Some(Range::new(Position::new(0, 17), Position::new(0, 21))),
+            range_length: None,
+            text: "child".into(),
+        };
+        let (next, errors) = doc.change(vec![edit], 2).unwrap();
+        assert!(errors.is_empty());
+        assert_eq!(
+            next.source().text(),
+            "/*🚀*/ module a; child u(); endmodule"
+        );
+        assert_eq!(next.analysis.modules[0].instances[0].target, "child");
+        assert_eq!(doc.analysis.modules[0].instances[0].target, "leaf");
+        let (fresh, _) = Document::<Verilog>::parse(next.source().text().into(), 2).unwrap();
+        assert_eq!(fresh.symbols, next.symbols);
+    }
+}

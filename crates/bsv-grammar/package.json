@@ -1,0 +1,14 @@
+{
+  "name": "tree-sitter-bsv",
+  "version": "0.1.0",
+  "description": "Independent Bluespec SystemVerilog grammar",
+  "main": "bindings/node",
+  "keywords": [
+    "tree-sitter",
+    "bsv"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "tree-sitter-cli": "^0.27.2"
+  }
+}
