@@ -37,7 +37,7 @@
 - [x] 对外保留默认命令 `one-hdl-lsp` 和独立命令 `bsv-lsp`。服务标识、诊断来源、`OneHDL/*` 方法名及分发文件名不变。用 `cargo run --locked -p hdl-lsp -- --capabilities` 检查默认入口。
 - [x] 2026-12-13 在 macOS arm64 上通过格式检查、Clippy、工作区 Rust 测试、8 组 stdio 测试和归档摘要检查。打包后版本仍为 1.0.0，迁移前记录的六项实验能力均保留原名称和版本。
 - [x] 升级前，Zed 和 VS Code 的开发脚本按 Core 目录布局选择测试路径。Zed 固定版通过 `cargo xtask check`，新布局通过清单检查和 `xtask bench`。VS Code 工程一致性脚本在两种布局下均通过。
-- [x] 两端子模块统一到 `a7ba293`，验证脚本直接使用 `core/crates/hdl-lsp`。VS Code 工程一致性检查和 Zed 的 `cargo xtask check` 均通过。
+- [x] M10 验收时两端子模块统一到 `a7ba293`，验证脚本直接使用 `core/crates/hdl-lsp`。VS Code 工程一致性检查和 Zed 的 `cargo xtask check` 均通过。
 
 ## 起点与分工
 
@@ -227,6 +227,8 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 | --- | --- |
 | Chisel | VS Code 从 `Counter.scala:15` 查到 `Counter.sv` 第 52、55、57、70、77 行。两端从第 57 行查到源码第 15、17 行。Zed 从第 17 行出发并返回第 17 行，另验证 `Top.scala:6 ↔ Top.sv:5`。VS Code 验证 `Top.scala:4 ↔ Top.sv:8,12`。 |
 | SpinalHDL | 两端均验证 `Counter.scala:13 ↔ Top.v:51`、`Top.scala:14 ↔ Top.v:30`，无需改写文件名注释。 |
+
+**带 Metals 复测**　两个隔离工程均由 Metals 1.6.9 通过 Bloop 2.1.2 索引并编译两个子项目。VS Code 安装包和 Zed 桌面均在导入后完成上表往返。冷缓存下载 SemanticDB 时发生连接超时，缓存补齐后重试通过。Metals 索引依赖中的 `Data.scala` 时报告解析警告，未影响这两个目标。宿主使用 M10 版本 `a7ba293`。后续两端固定的 `c5110f0` 包含该修复，已单独回放两种配置，各通过 45/45，并通过编辑器映射冒烟测试。
 
 **使用边界**　以上行号来自本次生成。重新生成后须同步重建记录。构建方负责列全每个输出的输入，摘要只能验证已登记文件。旧版固定夹具的行号与上述输出不同。
 
