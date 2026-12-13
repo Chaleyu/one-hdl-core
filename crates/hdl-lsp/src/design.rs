@@ -1,4 +1,5 @@
 //! Read-only mixed-language design queries over immutable editor and disk snapshots.
+pub(crate) mod evidence;
 mod interfaces;
 pub(crate) mod semantic;
 use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
@@ -21,7 +22,7 @@ use tower_lsp::{
     lsp_types::*,
 };
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Query {
     root_uri: Url,
@@ -36,6 +37,8 @@ pub(super) struct Query {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
+    #[serde(skip)]
+    files: Vec<String>,
     root_uri: Url,
     xpr: Option<String>,
     #[serde(flatten)]
@@ -325,6 +328,7 @@ fn build(
         && graph.cycles.is_empty()
         && graph.edges.iter().all(|e| e.state == "resolved");
     Ok(Report {
+        files,
         root_uri: uri(editor)?,
         xpr: xpr.map(|p| graph::relative(root, &p)),
         interfaces,

@@ -37,8 +37,21 @@ fn run_tool(project: bool) -> io::Result<i32> {
 
 fn main() {
     match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
-        Some(mode @ ("--design" | "--check-interfaces")) => {
+        Some(mode @ ("--design" | "--check-interfaces" | "--compiler-evidence")) => {
             let mut args = env::args().skip(2);
+            let evidence = if mode == "--compiler-evidence" {
+                match args.next().as_deref() {
+                    Some("slang") => Some(Tool::Slang),
+                    Some("ghdl") => Some(Tool::Ghdl),
+                    Some("bsc") => Some(Tool::Bsc),
+                    _ => {
+                        eprintln!("Expected --compiler-evidence slang|ghdl|bsc");
+                        std::process::exit(2);
+                    }
+                }
+            } else {
+                None
+            };
             let mut target = "design".to_owned();
             let mut xpr = None;
             let mut defines = vec![];
@@ -53,13 +66,36 @@ fn main() {
                     ("--target", Some(value)) => target = value,
                     ("--xpr", Some(value)) => xpr = Some(PathBuf::from(value)),
                     _ => {
-                        eprintln!("Usage: --design|--check-interfaces [--xpr path] [--target design|simulation] [--define NAME=VALUE] [--single-unit]");
+                        eprintln!("Usage: --design|--check-interfaces|--compiler-evidence <id> [--xpr path] [--target design|simulation] [--define NAME=VALUE] [--single-unit]");
                         std::process::exit(2);
                     }
                 }
             }
             match env::current_dir().and_then(|root| {
-                hdl_lsp::inspect_configured_design(&root, xpr, &target, defines, single_unit)
+                let inspect = || {
+                    hdl_lsp::inspect_configured_design(
+                        &root,
+                        xpr.clone(),
+                        &target,
+                        defines.clone(),
+                        single_unit,
+                    )
+                };
+                let report = inspect()?;
+                if let Some(tool) = evidence {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()?;
+                    let result = runtime.block_on(report.compiler_evidence(tool))?;
+                    report.check_snapshot(&inspect()?)?;
+                    println!("{}", serde_json::to_string(&result)?);
+                    std::process::exit(match result.status {
+                        "matched" => 0,
+                        "mismatch" => 1,
+                        _ => 2,
+                    });
+                }
+                Ok::<_, io::Error>(report)
             }) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string(&report).unwrap());

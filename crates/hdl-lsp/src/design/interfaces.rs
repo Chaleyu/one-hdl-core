@@ -24,7 +24,7 @@ pub(super) struct Index {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
-    elaboration: instances::Elaboration,
+    pub(super) elaboration: instances::Elaboration,
     pub interface_status: &'static str,
     interface_checks: Vec<Checked>,
     interface_diagnostics: Vec<Finding>,

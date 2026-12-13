@@ -15,7 +15,7 @@ const PROJECT_SCHEMA: u32 = 1;
 
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({
-        "OneHDLElaboration":1,"OneHDLSemantics":1,"OneHDLPreprocessor":1,"OneHDLTypes":1,"OneHDLInterfaces":1, "OneHDLDesign":1, "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
+        "OneHDLCompilerEvidence":1,"OneHDLElaboration":1,"OneHDLSemantics":1,"OneHDLPreprocessor":1,"OneHDLTypes":1,"OneHDLInterfaces":1, "OneHDLDesign":1, "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
         "OneHDLGenerate": 1, "OneHDLChisel": 1, "OneHDLSpinalHDL": 1,
         "OneHDLEditorMap": 1, "OneHDLSourceMap": 1, "OneHDLSpinalHDLSourceMap": 1
     })
@@ -1007,6 +1007,7 @@ pub async fn serve(mode: Mode) {
     .custom_method("OneHDL/tools", Backend::list_tools)
     .custom_method("OneHDL/tool", Backend::run_tool)
     .custom_method("OneHDL/design", Backend::design)
+    .custom_method("OneHDL/compilerEvidence", Backend::compiler_evidence)
     .custom_method("OneHDL/semantic", Backend::semantic)
     .custom_method("OneHDL/compilerProject", Backend::compiler_project)
     .custom_method("OneHDL/projectTool", Backend::project_tool)

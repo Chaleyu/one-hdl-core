@@ -2,11 +2,11 @@
 
 2026-12-13 · 基线为 1.0.0 预发布版 `6a817f8` · 下文按交付顺序排序，未排定发布日期。
 
-**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。M17 增加跨语言接口检查和 BSC 生成 RTL 核对。M18–M21 增加实例级展开、类型布局、预处理和统一语义查询。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
+**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。M17 增加跨语言接口检查和 BSC 生成 RTL 核对。M18–M21 增加实例级展开、类型布局、预处理和统一语义查询。M22 接入 Slang 结构化语义核对、GHDL 库单元和 BSC 包验证。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
 
 ## 本轮进度
 
-按要求跳过 P0，M1–M17 已推送至 GitHub，M18–M21 的首轮实现在本地完成。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `794f897` 的本地 M21 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
+按要求跳过 P0，M1–M17 已推送至 GitHub，M18–M22 的首轮实现在本地完成。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `e898570` 的本地 M22 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
 
 | 里程碑 | 可用入口 | 验收证据 |
 | --- | --- | --- |
@@ -32,6 +32,7 @@
 | M19 | [hdl-types](../crates/hdl-types) | 跨语言类型布局与赋值转换提示 |
 | M20 | [hdl-preprocessor](../crates/hdl-preprocessor) | 宏、条件编译、包含依赖、编译单元与 UTF-16 位置 |
 | M21 | [hdl-semantic](../crates/hdl-semantic) | 快照内符号 ID、作用域、候选与 `OneHDL/semantic` |
+| M22 | [编译器证据](../README.md#compiler-evidence-m22) | `--compiler-evidence` 和 `OneHDL/compilerEvidence` 核对实例、类型、绑定、库单元及包 |
 
 局部查找覆盖模块和块内的直接信号引用，成员引用限于显式命名连接。复杂层次、任务和函数内部的语义尚未覆盖。Testbench 预留时钟、复位和激励，接口和必填参数可能需要手工补齐。声明头带预处理标记时，生成请求保守拒绝。支持 `documentChanges` 的客户端可按文档版本应用编辑，旧客户端需自行复核。
 
@@ -346,7 +347,18 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 
 **验收**　[协议回归](../crates/hdl-lsp/tests/semantics_smoke.py)覆盖 SV、VHDL、[BSV 规则遮蔽](../fixtures/semantics-bsv)、头文件未保存修改、编译单元隔离、候选歧义、循环与过期快照。Slang、GHDL、BSC 分别验证对应样例。当前平台为 macOS arm64，其他宿主尚待验证。
 
-**下一步 M22**　先对照 Slang 结构化输出和逐实例参数、类型及符号绑定，再评估 GHDL 与 BSC 能稳定提供的证据。记录编译器版本、配置与传递依赖，补充诊断去重和结果失效测试。
+## M22 · 编译器语义结果交叉验证
+
+- [x] 增加 [Slang JSON 导入](../crates/hdl-tools/src/evidence/slang.rs)。按实际循环索引和实例路径还原 Generate，核对模块声明位置、参数与局部常量、位宽、可用符号位和非打包数组形状。类型别名和引用地址只在当次导入时解析。
+- [x] [交叉验证](../crates/hdl-lsp/src/design/evidence.rs)复用 M18–M21 的同一份源码快照。按源文件和 UTF-16 位置关联声明，按位置及名称区分共享宏调用位置的引用。候选不唯一、类型信息缺失或无法定位的引用保留为未知，不改变原有定义跳转和重命名行为。
+- [x] 通过 [CLI 与 LSP](../README.md#compiler-evidence-m22) 显式选择编译器。记录版本、分语言工程配置、文件哈希、Slang 传递依赖和原生诊断，单次报告内去重。沿用私有临时目录、超时、进程取消和工具白名单。每次重新采集，调用前后校验配置、磁盘及编辑器快照。普通设计查询和保存流程不自动采集。
+- [x] GHDL 通过分析后的库目录核对库、实体、包、架构和所属实体。BSC 通过本次生成的非空 `.bo` 核对包名。两者单独报告覆盖范围。
+- [x] [协议与编译器回归](../crates/hdl-lsp/tests/evidence_smoke.py)覆盖实例目标错误、参数、位宽与符号位偏差、同名遮蔽、Unicode 列、未保存编辑、运行中失效、缺失工具、重复诊断、越界依赖、损坏产物及编译失败。CI 默认使用可移植替身，设置 `ONE_HDL_TEST_COMPILERS=1` 追加真实工具。
+- [ ] 后续补充 Slang 缺少的符号位及生成变量绑定、未命名生成块和实例数组，扩大跨版本样例。评估 GHDL 的 Generic、类型和实例导出，以及 BSC 的模块、接口和规则信息。新增编译器证据前继续保留各自原生诊断。
+
+**本机验收**　macOS arm64，Slang 12.2.0 在 [SV 样例](../fixtures/semantics)上确认 5 个实例、6 个参数、6 项类型、22 项声明和 9 项引用绑定，未发现确定差异。两个 packed struct 的宽度分别为 5 和 9，导出缺少符号位，另有两处循环引用无法解析，报告为 `partial`。GHDL 6.1.0 核对 4 个库单元，BSC 2026.07.1 核对 1 个包。其他平台和编辑器内可视化复核待验收。
+
+**建议下一步 M23**　用已核对的实例路径与符号绑定实现只读信号追踪。先验证端口连接、连续赋值与作用域遮蔽，遇到候选冲突或缺少证据时保留断点及原因。编译器仍负责完整语义验证。
 
 ## 后续工作与启动条件
 

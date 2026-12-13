@@ -1,5 +1,6 @@
 //! Explicit, snapshot-based HDL checks. No shell, project-file expansion or source writes.
 mod diagnostics;
+pub mod evidence;
 mod project;
 pub use hdl_project::{Family, ProjectInput, Unit};
 use project::{Invocation, Plan};
@@ -294,6 +295,7 @@ pub async fn run(tool: Tool, sources: Vec<Source>) -> io::Result<Report> {
             args,
             ..Default::default()
         },
+        None,
     )
     .await
 }
@@ -307,13 +309,14 @@ pub async fn run_project(
 ) -> io::Result<Report> {
     validate(tool, &sources)?;
     let invocation = input.invocation(tool, &sources, default_library)?;
-    run_inputs(tool, sources, invocation).await
+    run_inputs(tool, sources, invocation, None).await
 }
 
 async fn run_inputs(
     tool: Tool,
     sources: Vec<Source>,
     invocation: Invocation,
+    mut capture: Option<&mut evidence::Capture>,
 ) -> io::Result<Report> {
     let mut report = initial_report(tool, &sources);
     let info = tool.info();
@@ -352,7 +355,33 @@ async fn run_inputs(
     })
     .await??;
     let start = std::time::Instant::now();
-    let mut args = invocation.args;
+    if let Some(out) = capture.as_mut() {
+        let flag = if tool == Tool::Bsc { "-v" } else { "--version" };
+        let mut version = initial_report(tool, &[]);
+        runner::execute(
+            &mut version,
+            &program,
+            directory.path(),
+            &[flag.into()],
+            TIMEOUT,
+        )
+        .await?;
+        if version.status == Status::Success {
+            out.version = version
+                .stdout
+                .lines()
+                .chain(version.stderr.lines())
+                .find(|s| !s.trim().is_empty())
+                .map(|s| s.chars().take(256).collect());
+        } else {
+            report.status = version.status;
+            report.stderr = version.stderr;
+            report.exit_code = version.exit_code;
+            return Ok(report);
+        }
+    }
+    let mut args: Vec<PathBuf> = tool.flags().iter().map(PathBuf::from).collect();
+    args.extend(invocation.args);
     let common = args.len();
     let mut steps = invocation.steps;
     if steps.is_empty() {
@@ -372,6 +401,11 @@ async fn run_inputs(
         }
     }
     report.diagnostics = diagnostics::collect(tool, &report.stdout, &report.stderr);
+    if let Some(out) = capture.filter(|_| report.status == Status::Success) {
+        if let Err(e) = out.read(&report, &program, directory.path(), start).await {
+            out.error = Some(e.to_string());
+        }
+    }
     Ok(report)
 }
 

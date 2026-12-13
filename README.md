@@ -30,6 +30,7 @@ python3 crates/hdl-lsp/tests/compilers_smoke.py
 python3 crates/hdl-lsp/tests/design_smoke.py
 python3 crates/hdl-lsp/tests/interfaces_smoke.py
 python3 crates/hdl-lsp/tests/semantics_smoke.py
+python3 crates/hdl-lsp/tests/evidence_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -312,6 +313,66 @@ No request applies edits or starts an external compiler.
 The [protocol test](crates/hdl-lsp/tests/semantics_smoke.py) exercises all
 three fixtures. Set `ONE_HDL_TEST_COMPILERS=1` to additionally compile them
 using Slang, GHDL and BSC on PATH or their absolute-path overrides.
+
+## Compiler evidence (M22)
+
+Run explicitly in a trusted project with a local compiler. For example,
+from the repository root after building the binaries, run
+
+```sh
+(cd fixtures/semantics && ../../target/debug/one-hdl-lsp --compiler-evidence slang)
+(cd fixtures/semantics-vhdl && ../../target/debug/one-hdl-lsp --compiler-evidence ghdl)
+(cd fixtures/semantics-bsv && ../../target/debug/one-hdl-lsp --compiler-evidence bsc)
+ONE_HDL_TEST_COMPILERS=1 python3 crates/hdl-lsp/tests/evidence_smoke.py
+```
+
+The CLI accepts the same design selection flags as `--design`. Slang receives
+the selected SV defines, library, include order and `--single-unit` setting.
+GHDL uses VHDL libraries. BSC uses the project BSV defines and package path.
+Only the selected compiler runs. The normal design, save and diagnostic
+paths do not request these exports.
+
+| Tool | `coverage` | Compared against Core |
+| --- | --- | --- |
+| Slang | `elaboratedAst` | Instance paths and definition sites, integer parameters, packed widths, available signedness, unpacked dimensions, declarations and named-value bindings |
+| GHDL | `libraryUnits` | Analyzed libraries, entities, packages and architectures with owning entity from `--dir` |
+| BSC | `compiledPackages` | Package names from nonempty `.bo` artifacts created by this run |
+
+The unified server advertises `OneHDLCompilerEvidence: 1`. Set
+`ONE_HDL_LSP_TOOLS=slang,ghdl,bsc` in the launching environment to allow
+all three, or list a subset. First request `OneHDL/design`. Send its
+`inputDigest` and `snapshotDigest` to `OneHDL/compilerEvidence` with the
+same `rootUri`, optional `xpr`, `target`, `defines`, `singleUnit` and a
+single `tool`. The request accepts no executable, artifact path or extra
+arguments. It includes unsaved content. A stale digest or changes to the
+project, sources or open versions during the run invalidate the result.
+
+Schema 1 includes the compiler `version`, effective `project`, ordered
+`compiler.inputs` with SHA-256 hashes, native status and deduplicated
+diagnostics, plus Slang's observed `dependencies`. Slang exports a detailed
+source-annotated AST (16 MiB limit) and dependency manifest (1 MiB limit)
+in the temporary build directory. Unknown dependencies block import.
+The [Rust importer](crates/hdl-tools/src/evidence/slang.rs) resolves
+export-local addresses in memory. Paths in the AST are lookup keys only.
+
+Each `checks` row has a `kind`, `key`, `core`, `compiler` and `status`.
+Location pairs use a `sourceUris` index and a zero-based UTF-16 position.
+Node and symbol IDs refer to the corresponding design snapshot. The
+first 20,000 rows are retained with `truncated` indicating any omission.
+Counters include all comparisons. See `limitations` for skipped items
+without a row, and `importError` for artifact errors.
+
+- `matched` (exit 0) applies only to the stated coverage.
+- `mismatch` (exit 1) means at least one definite discrepancy.
+- `partial` (exit 2) includes unknown comparisons or insufficient evidence.
+  The SV fixture exercises this case with Slang 12.2.0. It omits signedness
+  on packed structs and two loop references lack a resolvable declaration.
+- `blocked` (exit 2) means compilation or import failed. Invalid arguments
+  or stale input also exit 2 and report an error without a comparison.
+
+These read-only comparisons do not authorize edits, change symbol
+resolution or publish diagnostics. Native tools require trusted inputs.
+Temporary staging does not sandbox compiler execution.
 
 ## External tools (development)
 

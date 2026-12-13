@@ -6,18 +6,18 @@ use hdl_types::{key, Layout};
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Elaboration {
+pub(in crate::design) struct Elaboration {
     pub instances: Vec<Instance>,
     pub issues: Vec<String>,
     type_diagnostics: Vec<Conversion>,
 }
 #[derive(Serialize)]
-pub(super) struct Instance {
-    path: String,
-    node: usize,
+pub(in crate::design) struct Instance {
+    pub(in crate::design) path: String,
+    pub(in crate::design) node: usize,
     edge: Option<usize>,
-    values: hdl_elab::Env,
-    types: BTreeMap<String, Layout>,
+    pub(in crate::design) values: hdl_elab::Env,
+    pub(in crate::design) types: BTreeMap<String, Layout>,
 }
 #[derive(Serialize)]
 struct Conversion {

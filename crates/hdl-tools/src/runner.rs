@@ -46,7 +46,6 @@ pub(super) async fn execute(
     report.exit_code = None;
     let mut command = CommandWrap::with_new(program, |cmd| {
         cmd.current_dir(dir)
-            .args(report.tool.flags())
             .args(paths)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
