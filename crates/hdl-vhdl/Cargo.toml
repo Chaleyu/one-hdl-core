@@ -1,0 +1,14 @@
+[package]
+name = "hdl-vhdl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Structural VHDL analysis and navigation for One HDL"
+
+[dependencies]
+hdl-core = { path = "../hdl-core" }
+lsp-types = "0.94.1"
+serde = { version = "1", features = ["derive"] }
+tree-sitter = "0.25"
+tree-sitter-vhdl = "=1.4.0"

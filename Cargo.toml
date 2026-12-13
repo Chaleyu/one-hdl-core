@@ -2,8 +2,11 @@
 members = [
     "crates/hdl-core",
     "crates/hdl-bsv",
+    "crates/hdl-scala",
     "crates/hdl-verilog",
-    "crates/one-hdl-lsp",
+    "crates/hdl-vhdl",
+    "crates/hdl-tcl",
+    "crates/hdl-lsp",
     "grammars/tree-sitter-bsv",
 ]
 resolver = "2"

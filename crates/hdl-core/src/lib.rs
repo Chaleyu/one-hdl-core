@@ -12,6 +12,10 @@ pub trait Analysis: Default {
     fn targets(&self) -> Vec<&str> {
         Vec::new()
     }
+    /// A dialect can recognize a specific valid construct missing from its grammar.
+    fn ignore_error(_node: Node<'_>) -> bool {
+        false
+    }
     fn language() -> tree_sitter::Language;
     fn visit(&mut self, source: &Source, node: Node<'_>, symbols: &mut Vec<DocumentSymbol>);
 }
@@ -44,6 +48,10 @@ impl<A: Analysis> Workspace<A> {
     pub fn set_roots(&mut self, mut roots: Vec<Url>) {
         roots.sort_by_key(|u| std::cmp::Reverse(u.path().len()));
         self.roots = roots;
+    }
+
+    pub fn has_roots(&self) -> bool {
+        !self.roots.is_empty()
     }
 
     pub fn owner(&self, uri: &Url) -> Option<&Url> {
@@ -157,6 +165,7 @@ pub struct Source {
     text: String,
     lines: Vec<usize>,
     tree: Tree,
+    has_errors: bool,
 }
 
 fn lines(text: &str) -> Vec<usize> {
@@ -183,10 +192,17 @@ fn offset(text: &str, starts: &[usize], p: Position) -> Option<usize> {
 
 impl Source {
     pub fn has_errors(&self) -> bool {
-        self.tree.root_node().has_error()
+        self.has_errors
     }
     pub fn text(&self) -> &str {
         &self.text
+    }
+    /// Zero-based source line without its CRLF or LF terminator.
+    pub fn line_text(&self, line: u32) -> Option<&str> {
+        let row = line as usize;
+        let start = *self.lines.get(row)?;
+        let end = self.lines.get(row + 1).copied().unwrap_or(self.text.len());
+        Some(self.text[start..end].trim_end_matches(['\r', '\n']))
     }
     pub fn slice(&self, node: Node<'_>) -> &str {
         &self.text[node.byte_range()]
@@ -303,7 +319,8 @@ impl<A: Analysis> Document<A> {
             }
             parser.parse(&text, old)
         })?;
-        let source = Source {
+        let mut source = Source {
+            has_errors: tree.root_node().has_error(),
             version,
             lines: lines(&text),
             text,
@@ -315,7 +332,7 @@ impl<A: Analysis> Document<A> {
         let mut cursor = source.tree.walk();
         loop {
             let n = cursor.node();
-            if n.is_error() || n.is_missing() {
+            if n.is_missing() || (n.is_error() && !A::ignore_error(n)) {
                 diagnostics.push(Diagnostic {
                     range: source.range(n),
                     severity: Some(DiagnosticSeverity::ERROR),
@@ -335,6 +352,7 @@ impl<A: Analysis> Document<A> {
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
                     drop(cursor);
+                    source.has_errors = !diagnostics.is_empty();
                     return Some((
                         Self {
                             source,

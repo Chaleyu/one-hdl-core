@@ -3,5 +3,8 @@
   {"source":"module top; for(genvar j=0;j<2;j++) begin:g leaf a(); end endmodule","modules":["top"],"instances":["a"]},
   {"source":"module empty(); endmodule","modules":["empty"],"instances":[]},
   {"source":"","modules":[],"instances":[]},
-  {"source":"module broken(","error":true}
+  {"source":"module broken(","error":true},
+  {"source":"module counter #(parameter WIDTH = 8)(input logic clk, rst_n, output logic [WIDTH-1:0] count); endmodule\r\nmodule top; /*🚀*/ counter #(.WIDTH(16)) u_counter(.clk(clk), .count(q)); endmodule","modules":["counter","top"],"instances":["u_counter"]},
+  {"source":"module legacy(clk, rst_n, count); parameter WIDTH=8; output reg [WIDTH-1:0] count; input clk,rst_n; endmodule","modules":["legacy"],"instances":[]},
+  {"source":"module names(input wire \\foo.bar , output logic y); endmodule","modules":["names"],"instances":[]}
 ]

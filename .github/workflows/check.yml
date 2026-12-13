@@ -20,11 +20,18 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --locked --workspace
       - run: cargo build --locked --bins
-      - run: python crates/one-hdl-lsp/tests/smoke.py
-      - run: python crates/one-hdl-lsp/tests/hdl_smoke.py
-      - run: python crates/one-hdl-lsp/tests/project_smoke.py
-      - run: python crates/one-hdl-lsp/tests/structure_smoke.py
-      - run: python crates/one-hdl-lsp/tests/graph_smoke.py
+      - run: cargo run --locked -p hdl-lsp -- --capabilities
+      - run: python crates/hdl-lsp/tests/smoke.py
+      - run: python crates/hdl-lsp/tests/hdl_smoke.py
+      - run: python crates/hdl-lsp/tests/members_smoke.py
+      - run: python crates/hdl-lsp/tests/chisel_smoke.py
+      - run: python crates/hdl-lsp/tests/spinalhdl_smoke.py
+      - run: python crates/hdl-lsp/tests/editor_map_smoke.py
+      - run: python crates/hdl-lsp/tests/vhdl_smoke.py
+      - run: python crates/hdl-lsp/tests/tcl_smoke.py
+      - run: python crates/hdl-lsp/tests/project_smoke.py
+      - run: python crates/hdl-lsp/tests/structure_smoke.py
+      - run: python crates/hdl-lsp/tests/graph_smoke.py
       - run: python scripts/build.py target/one-hdl
       - run: python scripts/archive.py target/one-hdl one-hdl-core
       - uses: actions/upload-artifact@v4

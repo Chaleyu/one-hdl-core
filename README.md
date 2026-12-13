@@ -1,19 +1,31 @@
 # One HDL Core
 
-A Rust and Tree-sitter backend shared by the One HDL extensions for VS Code and Zed. Version 0.7.0 is the first extracted version. Both clients pin the same Git revision. The editor extensions own their UI, tool selection and project settings.
+A Rust and Tree-sitter backend shared by the One HDL extensions for VS Code and Zed. Version 0.7.0 is the first extracted version. Each client pins a tested Core revision. The editor extensions own their UI, tool selection and project settings.
+
+See the [1.x development plan (中文)](docs/development-plan.md) for milestones, compatibility checks and performance baselines.
 
 ## Build and verify
+
+The [`hdl-lsp` package](crates/hdl-lsp) provides the Rust library `hdl_lsp`
+and two executable targets, `one-hdl-lsp` (default) and `bsv-lsp`.
+Use `cargo run --locked -p hdl-lsp -- --capabilities` to probe the unified server.
 
 Use stable Rust, a C compiler and Python 3.11 or later. From this directory run
 
 ```sh
 cargo build --locked --bins
 cargo test --locked --workspace
-python3 crates/one-hdl-lsp/tests/smoke.py
-python3 crates/one-hdl-lsp/tests/hdl_smoke.py
-python3 crates/one-hdl-lsp/tests/project_smoke.py
-python3 crates/one-hdl-lsp/tests/structure_smoke.py
-python3 crates/one-hdl-lsp/tests/graph_smoke.py
+python3 crates/hdl-lsp/tests/smoke.py
+python3 crates/hdl-lsp/tests/hdl_smoke.py
+python3 crates/hdl-lsp/tests/members_smoke.py
+python3 crates/hdl-lsp/tests/chisel_smoke.py
+python3 crates/hdl-lsp/tests/spinalhdl_smoke.py
+python3 crates/hdl-lsp/tests/editor_map_smoke.py
+python3 crates/hdl-lsp/tests/vhdl_smoke.py
+python3 crates/hdl-lsp/tests/tcl_smoke.py
+python3 crates/hdl-lsp/tests/project_smoke.py
+python3 crates/hdl-lsp/tests/structure_smoke.py
+python3 crates/hdl-lsp/tests/graph_smoke.py
 python3 scripts/build.py target/staged
 ```
 
@@ -43,6 +55,310 @@ The server uses LSP over stdio. The unified server supports incremental document
 The unified server advertises `experimental.OneHDLStructure = 1`. Send `OneHDL/structure` with `{"uri":"file:///demo/top.sv"}`. A missing document returns null. Otherwise the response contains schema 1, URI, document version, hasErrors and modules. Each module supplies its name, declaration and selection ranges, parameter names, port names and instances. Instances include target, targetRange, name, selection, range, connected names, empty port-list range and generated flag. All ranges use zero-based UTF-16 positions. Clients must discard replies for superseded versions.
 
 The project scanner accepts workspace folders and root-level files.f lists. Set initializationOptions.fileLists to an empty array for open buffers only. Relative -f and -F entries resolve from the containing list. Discovery excludes symlinks and paths outside a root. Names are resolved within the closest workspace folder, preferring a unique declaration in the same file. Ambiguous results have no definition.
+
+### Declaration details and navigation (development)
+
+`OneHDL/structure` schema 1 keeps the ordered string arrays `ports` and
+`parameters`. Optional `portDetails` and `parameterDetails` follow the same
+order. Both have `name`, `selection` (identifier), `range` (declaration),
+`dataType` and `unpackedDimensions`. Ports include `direction` and
+`packedDimensions`. Parameters include `kind` (`value` or `type`) and
+`defaultExpression`. Text is preserved without evaluating widths. Unknown
+scalar details are null. For non-ANSI ports, navigation prefers the body
+declaration. See the [response examples](fixtures/structure/details.json).
+
+Hover, completion, definition and references support named ports and
+parameter overrides. In `.count(q)`, `count` resolves through the instance
+type and `q` can resolve to a local signal. Member references cover explicit
+named connections. Local navigation covers direct signal uses in modules
+and nested blocks. Hierarchical expressions, tasks, functions, macros and
+implicit wildcard connections require deeper analysis.
+
+The connect-ports action lists missing names and appends them to a named
+list or fills an empty one. Positional, wildcard, duplicate, unknown and
+malformed connections suppress the edit. Clients advertising
+`workspace.workspaceEdit.documentChanges` receive a versioned edit.
+Other clients must check freshness before applying `changes`.
+
+### Generation previews (development)
+
+Check `experimental.OneHDLGenerate == 1` independently. Send
+`OneHDL/generate` at the name of a module declaration in the current snapshot.
+
+```json
+{
+  "uri": "file:///demo/counter.sv",
+  "version": 6,
+  "position": {"line": 0, "character": 8},
+  "kind": "testbench",
+  "parameterStyle": "literalDefaults"
+}
+```
+
+Choose `instance` or `testbench`. The default `sameName` style produces
+`.WIDTH(WIDTH)`. With `literalDefaults`, simple defaults produce `.WIDTH(8)`
+and dependent expressions keep the original module default by omitting the
+override. The schema 1 result includes `uri`, `version`, `module`, `text` and
+`warnings`. Invalid selections and stale versions return invalid params.
+Review warnings for required parameters or missing interface declarations.
+Supply clock, reset and stimulus explicitly. The service returns text only.
+Recheck the version before using a preview. Set `ONE_HDL_SLANG` to a local
+Slang executable to compile both styles in `members_smoke.py`.
+
+## Tcl and XDC (development)
+
+[hdl-tcl](crates/hdl-tcl) shares Zed's MIT-licensed Tree-sitter Tcl revision
+`90e87ed495a04fd0bf18db4be12b7033cd7402f6`. Cargo fetches this Git dependency
+on the first build. Use language ID `tcl` or `xdc` with `one-hdl-lsp`. File
+discovery recognizes `.tcl` and `.xdc` case-insensitively. Both languages
+share a disk index limited to 4,096 files, 2 MiB per file and 16 MiB total.
+Set `initializationOptions.indexTcl=false` or `fileLists: []` for open buffers
+only. Scripts and constraints stay out of the SV project graph and input digest.
+
+Check `experimental.OneHDLTcl == 1` before sending `OneHDL/tcl` with
+`{"uri":"file:///demo/pins.xdc"}`. Unknown documents return null.
+Both dialects return schema 1 with `uri`, `language`, `version`, `hasErrors`,
+`procedures`, `commands`, `files` and `constraints`. Ranges use zero-based
+UTF-16 positions. Check the URI and version before using locations.
+
+- [build.tcl](fixtures/tcl/build.tcl) calls a procedure in
+  [helpers.tcl](fixtures/tcl/helpers.tcl). Use definition, references and hover
+  on the call. Ambiguous names have no unique definition. Literal `source` and
+  `read_xdc` paths are navigation hints relative to the script directory,
+  limited to already indexed files within the same root.
+- [pins.xdc](fixtures/tcl/pins.xdc) covers `create_clock -period` with optional
+  `-name`, and `set_property` with `PACKAGE_PIN`, `IOSTANDARD` or a braced
+  `-dict` of those keys. Each matched top-level statement yields a separate
+  record with its source and port ranges. Find references on a target such
+  as `clk` to see all matching records in the root. A braced bus bit such
+  as `{led[0]}` stays intact. Wildcards, multiple targets, variable values and
+  arbitrary substitutions produce no guessed constraints.
+- The [command catalog](crates/hdl-tcl/data/README.md) supplies command and
+  flag names. The Tcl view adds `synth_design`. The XDC view filters command
+  names by category. Try `create_clock -p`, `[get_por` or `set_property PAC`.
+  Already used flags are excluded. Clients providing their own Vivado
+  suggestions should select one provider for overlapping completions.
+
+The server parses text only. It never starts Tcl or Vivado, follows a script
+by reading its path, evaluates variables, or expands loops. Commands include
+top-level statements and direct procedure-body calls. Inspect `dynamic` and
+`unresolved` before interpreting arguments. Syntax diagnostics come from
+Tree-sitter. Namespace lookup, runtime call order and hardware binding remain
+outside this static subset.
+
+## VHDL (development)
+
+[hdl-vhdl](crates/hdl-vhdl) uses the MIT-licensed `tree-sitter-vhdl` 1.4.0
+Rust binding. The editor's highlighting grammar is independent. Send documents
+to `one-hdl-lsp` with language ID `vhdl`. It also recognizes `.vhd` and `.vhdl`
+case-insensitively. The server provides incremental syntax diagnostics,
+document and workspace symbols, hover, definition, references and entity
+completion after `entity work.`.
+
+Check `experimental.OneHDLVhdl == 1` and send `OneHDL/vhdl` with
+`{"uri":"file:///demo/top.vhdl"}`. Unknown documents return null.
+The schema 1 response includes `uri`, `version`, `hasErrors`, `entities`,
+`architectures` and `edges`. Positions use zero-based UTF-16 coordinates.
+Generics and ports preserve subtype and default expressions. Each architecture
+lists its direct entity instances and the simple formal names in named maps.
+In [top.vhdl](fixtures/vhdl/top.vhdl), navigate from `COUNTER`, `rtl`,
+`width` or `rst_n` to its declaration in [counter.vhd](fixtures/vhdl/counter.vhd).
+
+Each edge includes an entity `definition` (null if unresolved or ambiguous)
+and `architectureCandidates`. An explicit architecture selector filters the
+candidates. With no selector, all matching architectures are returned.
+Basic identifiers ignore case. Backslash-delimited extended identifiers
+preserve case. Resolution assumes one local work library per root. It covers
+direct entity instantiations, architecture headers and named generic/port
+associations. Component binding, external libraries, configuration selection,
+local signal references and elaboration require further semantic analysis.
+
+VHDL disk discovery has its own limits of 4,096 files, 2 MiB per file and
+16 MiB total. VHDL files do not enter the SV project digest or file lists.
+Set `initializationOptions.indexVhdl=false` to index only open VHDL buffers.
+An explicit `fileLists: []` disables VHDL disk discovery.
+
+## Chisel in Scala 2 and 3 (development)
+
+[hdl-scala](crates/hdl-scala) uses the MIT-licensed `tree-sitter-scala`
+0.26.14 grammar. Send Scala buffers to `one-hdl-lsp` with language ID
+`scala`. The unified server indexes Chisel and SpinalHDL declarations and leaves general
+Scala diagnostics, type checking and refactoring to Metals. It never starts
+Scala CLI, sbt or a generator.
+
+Disk discovery indexes `.scala` separately from the Verilog compilation
+input, including when a root uses `files.f`. Each index allows 4,096 files,
+2 MiB per file and 16 MiB total. Use `initializationOptions.indexScala=false`
+to limit Scala analysis to open buffers. An explicit `fileLists: []` disables
+disk discovery by default. Open generated files under ignored
+directories such as `target/` explicitly to make them available for mapping.
+
+Check `experimental.OneHDLChisel == 1` and send `OneHDL/chisel` with
+`{"uri":"file:///demo/Top.scala"}`. Unknown documents return null.
+The result includes schema, URI, version, syntax error flag, package,
+components and instance edges. Each component contains members, source
+ranges and statements. Constructor defaults, types, widths and connections
+are source expressions. An unresolved or ambiguous edge has a null
+`definition`. Use the standard document/workspace symbol, definition,
+hover, completion, module reference and call hierarchy methods for navigation.
+For example, try `counter.io.` in [Top.scala](fixtures/chisel/Top.scala).
+
+The analyzer recognizes common Chisel base classes, direct declarations,
+named and anonymous bundles and explicit `Module(new Child(...))` calls.
+It cannot infer arbitrary Scala inheritance, factory results, imported aliases,
+loop expansion or elaborated port widths. A syntax tree can still be partial
+while typing.
+
+### Bidirectional CIRCT locations
+
+Check `experimental.OneHDLSourceMap == 1` independently. Record both UTF-8
+SHA-256 digests at generation time and use the current document versions
+(0 for disk snapshots). The example below targets the [Scala fixture](fixtures/chisel/Counter.scala)
+and [reduced RTL fixture](fixtures/chisel/Counter.sv) in a workspace at
+`/demo`. Send it as the parameters of `OneHDL/sourceMap`.
+
+```json
+{
+  "scala": {
+    "uri": "file:///demo/Counter.scala",
+    "version": 0,
+    "sha256": "0e331b3e1286bfc1ae73b27eb35802e22abd9ec27b5a39ccd704fd4f303907e7"
+  },
+  "rtl": {
+    "uri": "file:///demo/Counter.sv",
+    "version": 0,
+    "sha256": "9b0f34bb7b60120335943e402aa5b4b7d2707619773467bbff5cae589589f248"
+  },
+  "uri": "file:///demo/Counter.sv",
+  "position": {"line": 9, "character": 6}
+}
+```
+
+The response includes `schema`, origin `uri`, `scalaVersion`, `rtlVersion`
+and an array of LSP `locations`. This example points to Scala lines 15 and
+17 (one-based). Set the origin URI to the Scala file and the zero-based
+position to line 14, character 6 for the reverse query. Matches are by
+origin line. Target Scala points use the one-based coordinates in CIRCT
+comments such as `// Counter.scala:15:22, :17:20` converted to LSP positions.
+Target RTL ranges cover code before the comment. Paths match only indexed
+documents in the same root. Ambiguous paths, stale snapshots and invalid
+origins return invalid params. Comments never trigger file reads.
+
+The digests check that both snapshots still match the pair supplied by the
+caller. Only the build process can establish which input produced the RTL.
+Discard superseded responses. Mapping results are read-only. To replay the
+test with fresh output, set `ONE_HDL_CHISEL_RTL` to the generated
+`Counter.sv` when running `chisel_smoke.py`.
+
+## SpinalHDL in Scala (development)
+
+Check `experimental.OneHDLSpinalHDL == 1` and send `OneHDL/spinalhdl`
+with `{"uri":"file:///demo/Top.scala"}`. Both Scala methods use the same
+[hardware model](crates/hdl-scala/src/model.rs) and return schema 1.
+Each method filters components and instance edges by dialect. A component
+has `dialect` set to `spinalhdl` or `chisel`. An indexed file without matching
+declarations returns empty lists. An unknown URI returns null.
+
+Open [Top.scala](fixtures/spinalhdl/Top.scala) alongside
+[Counter.scala](fixtures/spinalhdl/Counter.scala). Go to definition on
+`first.io.count` to find the output declaration, or complete `first.io.`
+to see `enable` and `count`. The call hierarchy groups both instances under
+one Counter entry. Cross-file lookup stays within the same workspace root
+and dialect.
+
+The analyzer recognizes direct Component, BlackBox and Bundle declarations,
+ports, registers, memories, stream directions, clock domains, areas and states.
+Widths retain expressions such as `width` from `UInt(width bits)`.
+Explicit `new Child(...)` expressions are instance candidates. Only uniquely
+resolved modules enter the hierarchy. Factory calls, aliases, generated
+instances and implicit clock/reset ports require elaboration.
+
+### Bidirectional SpinalHDL locations
+
+Enable line comments in the [generator](fixtures/spinalhdl/Generate.scala)
+and record the UTF-8 SHA-256 digests of each input and the output at build time.
+
+```scala
+SpinalConfig(targetDirectory = "rtl").withLineComment.generateVerilog(new Top)
+```
+
+Check both `experimental.OneHDLSourceMap == 1` and
+`experimental.OneHDLSpinalHDLSourceMap == 1`. Send the same
+[`OneHDL/sourceMap` request](#bidirectional-circt-locations) for each
+Scala/RTL pair. For example, index the [SpinalHDL fixtures](fixtures/spinalhdl)
+as a separate workspace at `/demo`. These parameters use the LF disk snapshots.
+
+```json
+{
+  "scala": {
+    "uri": "file:///demo/Counter.scala",
+    "version": 0,
+    "sha256": "524c3d1e69c46148eef3259a4afe5d0559117690f715b0ca6aa0268f36a8c75a"
+  },
+  "rtl": {
+    "uri": "file:///demo/Top.v",
+    "version": 0,
+    "sha256": "7c014784131324b38acb8f6e610a86eebcf0772380b4b2355cfafc14fa334775"
+  },
+  "uri": "file:///demo/Counter.scala",
+  "position": {"line": 12, "character": 4}
+}
+```
+
+The result selects the assignment on zero-based line 50 of [Top.v](fixtures/spinalhdl/Top.v).
+To go back, set the origin `uri` to `file:///demo/Top.v` and `position`
+to `{"line":50,"character":8}`. SpinalHDL emits a one-based line number
+without a column in `// @ Counter.scala l13`. The reverse range spans
+the Scala line with surrounding whitespace removed. Multiple assignments
+can map to one line. Unannotated lines return an empty list. Ambiguous
+paths across files in one root and stale snapshots return invalid params.
+
+The [RTL check](docs/development-plan.md#m9--spinalhdl-源码与生成-rtl-的双向映射)
+tests ports, instances and both mapping directions. CI uses the checked-in
+Verilog. Set `ONE_HDL_SPINAL_RTL` to a fresh annotated `Top.v` or `Top.sv` to repeat the
+check locally. The server never runs a Scala generator.
+
+## Scala hardware in VS Code and Zed
+
+Use a Core build that advertises `experimental.OneHDLEditorMap == 1`.
+The development clients use standard LSP document symbols, definitions,
+module references, hover, completion and call hierarchy. **Go to Implementation**
+(`textDocument/implementation`) opens generated RTL from a Scala line, or
+the source of a generated assignment. **Go to Definition** continues to
+resolve declarations. Metals handles Scala type checking and refactoring.
+
+After a successful build, record the exact files in the workspace root.
+For the [SpinalHDL example](fixtures/spinalhdl), run the following in a
+separate workspace containing its three Scala files.
+
+```sh
+scala-cli run . --server=false --jvm system
+one-hdl-lsp --source-map rtl/Top.v Counter.scala Top.scala > .onehdl-map.json.tmp &&
+  mv .onehdl-map.json.tmp .onehdl-map.json
+```
+
+For Chisel, pass the CIRCT output first, for example
+`one-hdl-lsp --source-map target/Counter.sv Counter.scala`. The CLI prints
+JSON to stdout. Supply all output groups in one invocation to keep multiple
+designs in the same manifest. Each group starts with one `.v` or `.sv`
+followed by its `.scala` inputs. Always record the inputs used by the build.
+Hashing unrelated files cannot establish their provenance.
+
+Both directions require generator location comments. Every file in a
+matching group must agree with its SHA-256 on disk and in any open buffer.
+Missing, stale or ambiguous results produce no jumps. Paths are relative
+to the same root. Absolute paths, parent traversal, symlinks and cross-root
+targets are rejected. The manifest and each file are limited to 2 MiB,
+with 256 file entries and 16 MiB of input/output text per record.
+A jump can read a recorded file under `target/` without adding it to the
+Verilog project. No path from an RTL comment is opened.
+
+VS Code reuses the trusted Core process. It sets
+`initializationOptions.scalaWithoutFileLists=true` to index Scala even when
+`fileLists: []` leaves SV membership under the client's control.
+`indexScala: false` still disables Scala disk indexing. Zed users can opt
+in by including `one-hdl` alongside `metals` for Scala and keeping
+`one-hdl` enabled for Verilog and SystemVerilog.
 
 ## Bluespec components
 
@@ -81,7 +397,7 @@ The initial Rust server, HDL libraries and independent Bluespec grammar were ext
 
 The response carries ordered sources, disk input SHA-256, open versions, declarations, typed edges with candidate locations, cycle detection, transitive affected files, completeness and issues. File origin and editor revisions are excluded from the digest. The disk digest must be paired with open versions for live results. A report describes source structure only. It cannot establish compiler semantics or authorize edits. Include edges point to indexed sources. Missing headers, unresolved vendor primitives, unrecognized options, scan limits, syntax errors and ambiguous candidates produce partial reports.
 
-The server reuses unchanged documents, reverse caller lists and candidate bindings. It rebuilds the serialized view and checks cycles on each explicit report. A changed list, library, macro, compilation target or source order invalidates cached bindings. Run `python3 crates/one-hdl-lsp/tests/performance.py` with `ONE_HDL_LSP` pointing to the release executable for the 500-file timing and 5,000-file truncation probes.
+The server reuses unchanged documents, reverse caller lists and candidate bindings. It rebuilds the serialized view and checks cycles on each explicit report. A changed list, library, macro, compilation target or source order invalidates cached bindings. Run `python3 crates/hdl-lsp/tests/performance.py` with `ONE_HDL_LSP` pointing to the release executable for the 500-file timing and 5,000-file truncation probes.
 
 ## Evidence and test impact in 0.9.3
 

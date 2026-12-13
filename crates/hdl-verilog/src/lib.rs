@@ -1,17 +1,25 @@
 //! Structural Verilog/SV analysis. No preprocessing or elaboration.
+mod bindings;
+mod declarations;
+mod generation;
+mod locals;
+pub use bindings::{Binding, Connections};
+pub use declarations::{Parameter, Port};
+pub use generation::{ParameterStyle, Preview};
 use hdl_core::{Analysis, Source};
+pub use locals::Locals;
 use lsp_types::{DocumentSymbol, Position, Range, SymbolKind};
 use tree_sitter::Node;
 
 #[derive(Default)]
 pub struct Verilog {
     pub modules: Vec<Module>,
+    /// Source-map candidates taken only from actual line-comment nodes.
+    pub scala_comments: Vec<Range>,
     pub packages: Vec<(String, Range)>,
     pub dependencies: Vec<(&'static str, String, Range)>,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Module {
     pub kind: &'static str,
     pub name: String,
@@ -20,6 +28,11 @@ pub struct Module {
     pub parameters: Vec<String>,
     pub ports: Vec<String>,
     pub instances: Vec<Instance>,
+    pub port_details: Vec<Port>,
+    pub parameter_details: Vec<Parameter>,
+    pub locals: Locals,
+    pub conditional_header: bool,
+    pub has_errors: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -32,6 +45,12 @@ pub struct Instance {
     pub range: Range,
     pub selection: Range,
     pub connected: Vec<String>,
+    #[serde(skip)]
+    pub port_bindings: Connections,
+    #[serde(skip)]
+    pub parameter_bindings: Connections,
+    #[serde(skip)]
+    pub has_errors: bool,
     /// Whitespace between empty parentheses, safe to replace without touching overrides.
     pub empty: Option<Range>,
 }
@@ -47,26 +66,6 @@ impl Module {
             .map(|name| format!(".{name}({name})"))
             .collect::<Vec<_>>()
             .join(&format!(",\n{indent}    "))
-    }
-
-    pub fn instantiate(&self) -> String {
-        let params = if self.parameters.is_empty() {
-            String::new()
-        } else {
-            let assignments = self
-                .parameters
-                .iter()
-                .map(|p| format!(".{p}({p})"))
-                .collect::<Vec<_>>()
-                .join(",\n    ");
-            format!(" #(\n    {assignments}\n)")
-        };
-        let ports = if self.ports.is_empty() {
-            String::new()
-        } else {
-            format!("\n    {}\n", self.connections(""))
-        };
-        format!("{}{params} u_{}({ports});", self.name, self.name)
     }
 }
 
@@ -99,6 +98,12 @@ impl Analysis for Verilog {
 
     fn visit(&mut self, src: &Source, n: Node<'_>, symbols: &mut Vec<DocumentSymbol>) {
         match n.kind() {
+            "one_line_comment" => {
+                let comment = src.slice(n);
+                if comment.contains(".scala:") || comment.contains(".scala l") {
+                    self.scala_comments.push(src.range(n));
+                }
+            }
             "package_declaration" => {
                 if let Some(id) = n.child_by_field_name("name") {
                     self.packages.push((src.slice(id).into(), src.range(id)));
@@ -153,12 +158,23 @@ impl Analysis for Verilog {
                     parameters: vec![],
                     ports: vec![],
                     instances: vec![],
+                    port_details: vec![],
+                    parameter_details: vec![],
+                    locals: Locals::default(),
+                    conditional_header: src.slice(header).contains('`'),
+                    has_errors: n.has_error(),
                 });
             }
             "ansi_port_declaration"
             | "port"
             | "param_assignment"
             | "type_assignment"
+            | "input_declaration"
+            | "output_declaration"
+            | "inout_declaration"
+            | "ref_declaration"
+            | "simple_identifier"
+            | "escaped_identifier"
             | "hierarchical_instance" => {
                 let start = src.range(n).start;
                 let Some(module) = self
@@ -171,41 +187,15 @@ impl Analysis for Verilog {
                 };
 
                 match n.kind() {
-                    "ansi_port_declaration" | "port" => {
-                        let name = n
-                            .child_by_field_name("port_name")
-                            .or_else(|| n.named_child(0));
-                        if let Some(id) = name.and_then(|name| identifier(src, name)) {
-                            module.ports.push(id)
-                        }
-                    }
-                    "param_assignment" | "type_assignment" => {
-                        // Exclude localparams, function parameters and generate-local declarations.
-                        let mut parent = n.parent();
-                        while let Some(p) = parent {
-                            match p.kind() {
-                                "module_declaration" => break,
-                                "list_of_param_assignments"
-                                | "list_of_type_assignments"
-                                | "type_parameter_declaration"
-                                | "parameter_declaration"
-                                | "parameter_port_declaration"
-                                | "parameter_port_list"
-                                | "module_ansi_header"
-                                | "module_nonansi_header"
-                                | "module_item" => parent = p.parent(),
-                                _ => return,
-                            }
-                        }
-                        if let Some(id) = n.named_child(0).and_then(|name| identifier(src, name)) {
-                            module.parameters.push(id)
-                        }
-                    }
-                    _ => {
+                    "ansi_port_declaration" | "port" => module.port(src, n),
+                    "param_assignment" | "type_assignment" => module.parameter(src, n),
+                    "simple_identifier" | "escaped_identifier" => module.locals.visit(src, n),
+                    "hierarchical_instance" => {
                         if let Some(instance) = instance(src, n) {
                             module.instances.push(instance)
                         }
                     }
+                    _ => module.legacy_ports(src, n),
                 }
             }
             _ => {}
@@ -223,6 +213,10 @@ fn instance(src: &Source, n: Node<'_>) -> Option<Instance> {
     }
     let target = parent.child_by_field_name("instance_type")?;
     let name = child(n, "name_of_instance")?.child_by_field_name("instance_name")?;
+    let port_bindings = Connections::collect(src, n, false);
+    let parameter_bindings = child(parent, "parameter_value_assignment")
+        .map(|params| Connections::collect(src, params, true))
+        .unwrap_or_default();
     let connected = child(n, "list_of_port_connections")
         .map(|list| {
             let mut cursor = list.walk();
@@ -265,6 +259,9 @@ fn instance(src: &Source, n: Node<'_>) -> Option<Instance> {
         selection: src.range(name),
         range: src.range(n),
         connected,
+        port_bindings,
+        parameter_bindings,
+        has_errors: parent.has_error(),
         empty,
     })
 }

@@ -1,0 +1,730 @@
+add_cells_to_pblock xdc -top -add_primitives -clear_locs -quiet -verbose
+add_custom_timing_model tcl -from -to -delays -quiet -verbose
+add_design_id tcl -quiet -verbose
+add_drc_checks tcl -of_objects -regexp -nocase -filter -ruledeck -quiet -verbose
+add_example_design_repo tcl -repo_path -quiet -verbose
+add_files tcl -fileset -of_objects -norecurse -copy_to -force -scan_for_includes -quiet -verbose
+add_module_instance tcl -module_name -inst_name -lib_name -force -quiet -verbose
+add_qor_checks tcl -ruledeck -quiet -verbose
+add_to_power_rail xdc -power_sources -phased_power_source -quiet -verbose
+after tcl
+all_clocks xdc -quiet -verbose
+all_cpus xdc -quiet -verbose
+all_dsps xdc -quiet -verbose
+all_fanin xdc -startpoints_only -flat -only_cells -levels -pin_levels -trace_arcs -quiet -verbose
+all_fanout xdc -endpoints_only -flat -only_cells -levels -pin_levels -trace_arcs -quiet -verbose
+all_ffs xdc -quiet -verbose
+all_hsios xdc -quiet -verbose
+all_inputs xdc -quiet -verbose
+all_latches xdc -quiet -verbose
+all_outputs xdc -quiet -verbose
+all_rams xdc -quiet -verbose
+all_registers xdc -clock -rise_clock -fall_clock -cells -data_pins -clock_pins -async_pins -output_pins -level_sensitive -edge_triggered -no_hierarchy -quiet -verbose
+append tcl
+apply tcl
+apply_board_connection tcl -board_interface -ip_intf -diagram -quiet -verbose
+apply_hw_ila_trigger tcl -ila_cell -quiet -verbose
+archive_project tcl -temp_dir -force -exclude_run_results -include_config_settings -include_runs_in_progress -include_local_ip_cache -quiet -verbose
+array tcl
+auto_detect_xpm tcl -quiet -verbose
+binary tcl
+break tcl
+calc_config_time tcl -verbose -max -min -typical -por_used -por_ramp -clk_freq -bitstream_size -quiet
+can_resolve_reference tcl -quiet -verbose
+case tcl
+catch tcl
+cd tcl
+chan tcl
+change_qor_suggestion_property tcl -set_applied -set_failed_to_apply -set_incr_friendly -reset_incr_friendly -set_properties -quiet -verbose
+check_integrity tcl -quiet -verbose
+check_syntax tcl -fileset -return_string -quiet -verbose
+check_timing tcl -file -no_header -loop_limit -append -name -override_defaults -include -exclude -return_string -rpx -cells -verbose -quiet
+clock tcl
+close tcl
+close_design tcl -quiet -verbose
+close_hw tcl
+close_msg_db tcl -file -quiet -verbose
+close_project tcl -delete -quiet -verbose
+combine_hw_platforms tcl -hw -hw_emu -o -force -quiet -verbose
+compile_c tcl -force -quiet -verbose
+compile_simlib tcl -directory -family -force -language -library -print_library_info -simulator -simulator_exec_path -gcc_exec_path -source_library_path -no_ip_compile -no_systemc_compile -skip_libraries -quiet -verbose
+concat tcl
+config_compile_simlib tcl -cfgopt -cfgval -simulator -reset -quiet -verbose
+config_design_analysis tcl -max_common_paths -quiet -verbose
+config_flows tcl -mark_debug -quiet -verbose
+config_implementation tcl -quiet -verbose
+config_inter_slr_muxing tcl -insertion_mode -min_ratio -max_ratio -area_constraint -max_nets -isdut_mode -control_logic_sharing -quiet -verbose
+config_ip_cache tcl -use_cache_location -use_project_cache -disable_cache -clear_output_repo -clear_local_cache -cache_has_match -cache_was_used -disable_for_ip -enable_for_ip -is_ip_disabled -get_id -get_entry_location -disk_usage_output_repo -import_from_project -zip_cache -remove -purge -vlnv -old_swvers -unused -swver -num_days_old -num_days_unused -obs_synth_crc -report -rptfile -csvfile -dir -quiet -verbose
+config_linter tcl -rule -severity -quiet -verbose
+config_run tcl -quiet -verbose
+config_simmodel tcl -name -value -report -reset -quiet -verbose
+config_timing_analysis tcl -enable_input_delay_default_clock -enable_preset_clear_arcs -ignore_io_paths -disable_flight_delays -merge_exceptions -timing_early_launch_at_borrowing_latches -enable_time_borrowing_for_max_delay_exceptions -inter_slr_compensation -quiet -verbose
+config_timing_corners tcl -corner -delay_type -setup -hold -quiet -verbose
+config_timing_pessimism tcl -enable -disable -transition -threshold -common_node -quiet -verbose
+connect_debug_cores xdc -master -slaves -quiet -verbose
+connect_debug_port xdc -channel_start_index -quiet -verbose
+connect_net tcl -hierarchical -basename -net -objects -net_object_list -dict -quiet -verbose
+continue tcl
+convert_ips tcl -force -to_core_container -from_core_container -quiet -verbose
+convert_ngc tcl -output_dir -format -add_to_project -force -quiet -verbose
+copy_constraints tcl -constrset -quiet -verbose
+copy_ip tcl -name -dir -quiet -verbose
+copy_run tcl -parent_run -verbose -name -quiet
+create_cell tcl -reference -black_box -quiet -verbose
+create_clock xdc -period -name -waveform -add -quiet -verbose
+create_cluster_configuration tcl -submit_cmd -kill_cmd -monitor_cmd -job_id_proc -job_id_tcl -type -force -quiet -verbose
+create_dashboard tcl -name -quiet -verbose
+create_dashboard_gadget tcl -name -type -quiet -verbose
+create_dataflow_design tcl -name -min_bus_width -quiet -verbose
+create_debug_core xdc -quiet -verbose
+create_debug_port xdc -quiet -verbose
+create_drc_check tcl -hiername -name -desc -msg -rule_body -severity -quiet -verbose
+create_drc_ruledeck tcl -quiet -verbose
+create_drc_violation tcl -name -severity -msg -quiet -verbose
+create_fileset tcl -constrset -simset -blockset -clone_properties -define_from -quiet -verbose
+create_generated_clock xdc -name -source -edges -divide_by -multiply_by -combinational -duty_cycle -invert -edge_shift -add -master_clock -quiet -verbose
+create_gui_custom_command tcl -name -menu_name -description -show_on_toolbar -run_proc -toolbar_icon -command -tcl_file -quiet -verbose
+create_gui_custom_command_arg tcl -command_name -arg_name -default -comment -optional -quiet -verbose
+create_interface tcl -parent -quiet -verbose
+create_ip tcl -vlnv -module_name -dir -force -allow_hidden -vendor -library -name -version -revision -quiet -verbose
+create_ip_run tcl -force -quiet -verbose
+create_macro xdc -quiet -verbose
+create_msg_db tcl -quiet -verbose
+create_net tcl -from -to -quiet -verbose
+create_new_qor_suggestion tcl -quiet -verbose
+create_noc_connection tcl -source -target -quiet -verbose
+create_noc_interface tcl -type -mode -category -quiet -verbose
+create_partition_def tcl -name -module -library -quiet -verbose
+create_pblock xdc -quiet -verbose
+create_pin tcl -from -to -direction -quiet -verbose
+create_port tcl -direction -from -to -diff_pair -interface -quiet -verbose
+create_port_on_reconfigurable_module tcl -cell -port -direction -from -to -quiet -verbose
+create_power_rail xdc -power_sources -phased_power_source -direct -num_phases -quiet -verbose
+create_pr_configuration tcl -name -partitions -greyboxes -use_netlist -quiet -verbose
+create_project tcl -part -force -in_memory -ip -rtl_kernel -quiet -verbose
+create_property xdc -description -type -enum_values -default_value -file_types -display_text -quiet -verbose
+create_qor_check tcl -name -type -rule_body -property_values -opt_switches -quiet -verbose
+create_qor_ruledeck tcl -quiet -verbose
+create_reconfig_module tcl -name -top -gate_level -partition_def -define_from -define_from_file -quiet -verbose
+create_report_config tcl -report_name -report_type -steps -runs -options -copy_of -quiet -verbose
+create_rqs_runs tcl -reference_run -quiet -verbose
+create_run tcl -constrset -parent_run -part -flow -strategy -report_strategy -pr_config -dfx_mode -rm_instance -quiet -verbose
+create_single_pass_run tcl -reference_run -quiet -verbose
+create_slack_histogram tcl -to -delay_type -num_bins -max_paths -slack_less_than -slack_greater_than -group -significant_digits -scale -file -append -details -no_header -name -cells -quiet -verbose
+create_sysgen tcl -quiet -verbose
+create_testbench tcl -name -mode -type -add_to_simset -runtime -set_as_top -force -quiet -verbose
+create_waiver xdc -type -id -objects -from -to -strings -rtl_name -rtl_hierarchy -rtl_file -of_objects -user -description -tags -timestamp -scoped -quiet -verbose
+create_xps tcl -quiet -verbose
+current_board tcl -quiet -verbose
+current_board_part tcl -quiet -verbose
+current_dashboard tcl -quiet -verbose
+current_design xdc -quiet -verbose
+current_fileset tcl -constrset -simset -quiet -verbose
+current_instance xdc -quiet -verbose
+current_pr_configuration tcl -quiet -verbose
+current_project tcl -quiet -verbose
+current_run tcl -synthesis -implementation -quiet -verbose
+current_vivado_preferences tcl -quiet -verbose
+customize_kernel tcl -xo_path -output_xo_path -kernel_name -output_kernel -ip_params -ip_params_file -target_board -quiet -verbose
+decrypt_bitstream tcl -encrypted_file -keyfile -force -quiet -verbose
+delete_clock_networks_results tcl -quiet -verbose
+delete_dashboard tcl -name -quiet -verbose
+delete_dashboard_gadgets tcl -quiet -verbose
+delete_debug_core tcl -quiet -verbose
+delete_debug_port tcl -quiet -verbose
+delete_drc_check tcl -quiet -verbose
+delete_drc_ruledeck tcl -regexp -nocase -filter -quiet -verbose
+delete_fileset tcl -merge -quiet -verbose
+delete_interface tcl -all -quiet -verbose
+delete_ip_run tcl -force -quiet -verbose
+delete_macros xdc -quiet -verbose
+delete_noc_connection tcl -quiet -verbose
+delete_noc_interface tcl -quiet -verbose
+delete_partition_defs tcl -merge -quiet -verbose
+delete_pblocks xdc -hier -quiet -verbose
+delete_power_rails xdc -quiet -verbose
+delete_power_results tcl -name -quiet -verbose
+delete_pr_configurations tcl -quiet -verbose
+delete_property tcl -quiet -verbose
+delete_qor_check tcl -quiet -verbose
+delete_qor_ruledeck tcl -quiet -verbose
+delete_qor_suggestions tcl -quiet -verbose
+delete_reconfig_modules tcl -merge -quiet -verbose
+delete_report_configs tcl -quiet -verbose
+delete_rpm tcl -quiet -verbose
+delete_runs tcl -noclean_dir -quiet -verbose
+delete_timing_results tcl -type -quiet -verbose
+delete_utilization_results tcl -name -quiet -verbose
+delete_waivers tcl -scoped -quiet -verbose
+device_enable tcl -quiet -verbose
+dict tcl
+diff_board tcl -file -quiet -verbose
+disconnect_debug_port tcl -channel_index -quiet -verbose
+disconnect_net tcl -prune -net -objects -pinlist -quiet -verbose
+enable_beta_device tcl -quiet -verbose
+encoding tcl
+encrypt tcl -key -lang -batch -ext -quiet -verbose
+encrypt_package tcl -customer_key -ip_partner_private_key -ip_partner_keyowner -ip_partner_envelope -output -exclude -quiet -verbose
+endgroup tcl -quiet -verbose
+eof tcl
+error tcl
+eval tcl
+exec tcl
+exit tcl
+export_as_example_design tcl -vlnv -no_ip_version -force -quiet -verbose -directory
+export_bd_synth tcl -force -keep -verbose -quiet
+export_ip_user_files tcl -of_objects -ip_user_files_dir -ipstatic_source_dir -lib_map_path -single_step -no_script -for_target_sim -sync -reset -force -quiet -verbose
+export_simulation tcl -simulator -of_objects -step -ip_user_files_dir -ipstatic_source_dir -lib_map_path -install_path -gcc_install_path -script_name -directory -runtime -define -generic -include -more_options -single_step -use_ip_compiled_libs -absolute_path -export_source_files -generate_hier_access -exec -report_ip_status -force -quiet -verbose
+expr tcl
+extract_files tcl -base_dir -force -no_ip_dir -no_paths -quiet -verbose
+fblocked tcl
+fconfigure tcl
+fcopy tcl
+file tcl
+fileevent tcl
+filter xdc -regexp -nocase -quiet -verbose
+find_routing_path tcl -from -to -max_nodes -min_nodes -exclude_nodes -include_nodes -sort_include_nodes -ignore_all_routing -show_fixed_routes -allow_overlap -quiet -verbose
+find_top tcl -fileset -files -return_file_paths -quiet -verbose
+fix_pin_mapping tcl -quiet -verbose
+flow_viz tcl -verbose -quiet
+flush tcl
+for tcl
+foreach tcl
+format tcl
+generate_base_platform tcl -source -reconfig_platform -base_platform -reconfig_platform_prefix -quiet -verbose
+generate_dsa_emu tcl -dsa -platform -quiet -verbose
+generate_hier_access tcl -bypass -driver -directory -pseudo_top -testbench -log -quiet -verbose
+generate_hw_emu_dir tcl -quiet -verbose
+generate_hwh tcl -connectivity_file -outdir -quiet -verbose
+generate_mem_files tcl -force -quiet -verbose
+generate_ml_strategies tcl -jobs -details -force -keep_launch_dir -suggestions_filter -quiet -verbose
+generate_parallel_reports tcl -quiet -verbose
+generate_pblock tcl -cell -inverse_pblock -nested_pblock -nested_width -quiet -verbose
+generate_qor_suggestions tcl -max_paths -evaluate_pipelining -cell -quiet -verbose
+generate_reports tcl -jobs -quiet -verbose
+generate_rl_platform tcl -use_source -reconfig_platform -base_platform -platform -quiet -verbose
+generate_shx_platform tcl -base_platform -wrapper -output -reconfig_platform -quiet -verbose
+generate_switch_network_for_noc tcl -mode -type -quiet -verbose
+generate_target tcl -force -quiet -verbose
+generate_vcd_ports tcl -quiet -verbose
+genkey_customer tcl -overwrite -quiet -verbose
+genkey_ipprovider tcl -overwrite -quiet -verbose
+get_address_assigns tcl -source -target -block -quiet -verbose
+get_address_blocks tcl -type -access -block -quiet -verbose
+get_address_spaces tcl -block -quiet -verbose
+get_assessment_score tcl -quiet -verbose
+get_bel_pins xdc -of_objects -regexp -nocase -filter -quiet -verbose
+get_bels xdc -regexp -nocase -filter -of_objects -include_routing_bels -include_routethru_bels -net_segment_only -quiet -verbose
+get_board_bus_nets tcl -regexp -nocase -all -filter -of_objects -quiet -verbose
+get_board_buses tcl -regexp -nocase -all -filter -of_objects -quiet -verbose
+get_board_component_interfaces tcl -regexp -nocase -all -filter -of_objects -quiet -verbose
+get_board_component_modes tcl -regexp -nocase -all -filter -of_objects -quiet -verbose
+get_board_component_pins tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_components tcl -regexp -nocase -all -filter -of_objects -quiet -verbose
+get_board_interface_ports tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_ip_preferences tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_jumpers tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_parameters tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_part_interfaces tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_part_pins tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_board_parts tcl -regexp -nocase -latest_file_version -latest_hw_revision -filter -quiet -verbose
+get_boards tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_cdc_violations tcl -name -regexp -filter -nocase -quiet -verbose
+get_cells xdc -hsc -hierarchical -regexp -nocase -filter -of_objects -match_style -leaf -include_replicated_objects -quiet -verbose
+get_clock_regions tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_clocks xdc -regexp -nocase -filter -of_objects -match_style -include_generated_clocks -quiet -verbose
+get_cluster_configurations tcl -filter -regexp -nocase -quiet -verbose
+get_constant_paths tcl -max_paths_per_endpoint -filter -regexp -nocase -quiet -verbose
+get_dashboard_gadgets tcl -quiet -verbose
+get_dashboards tcl -quiet -verbose
+get_dataflow_paths tcl -filter -max_paths -max_depth -min_depth -min_width -from -to -through -quiet -verbose
+get_debug_cores xdc -filter -of_objects -regexp -nocase -quiet -verbose
+get_debug_ports xdc -filter -of_objects -regexp -nocase -quiet -verbose
+get_designs tcl -regexp -nocase -filter -quiet -verbose
+get_dfx_footprint tcl -regexp -nocase -filter -of_objects -place -route -pu -bli_tiles -frame -half_frame -shared -cell_type -site_type -overlap -prohibit -illegal_nodes -illegal_clock_nodes -snapped_tiles -quiet -verbose
+get_drc_checks tcl -of_objects -regexp -nocase -filter -abbrev -ruledecks -quiet -verbose
+get_drc_ruledecks tcl -of_objects -regexp -nocase -filter -quiet -verbose
+get_drc_violations tcl -name -regexp -filter -nocase -quiet -verbose
+get_example_designs tcl -regexp -nocase -filter -quiet -verbose
+get_file_path tcl -regexp -nocase -filter -of_objects -part -partname -partobj -v -vaultFileId -useLegacy -filename -legacyFileId -dataLevel -isTimingFile -checkDeviceFilesDir -useOldAPIs -askGetDataFilePath -askGetMostSpecificDataLocation -askGetDataLocation_Filename -askGetDataLocation_DataLevel_Filename -quiet -verbose
+get_files tcl -regexp -nocase -filter -compile_order -used_in -references -all -of_objects -quiet -verbose
+get_filesets tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_gcc_versions tcl -quiet -verbose
+get_generated_clocks xdc -regexp -nocase -filter -of_objects -match_style -quiet -verbose
+get_gtbanks xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_gui_custom_command_args tcl -command_name -regexp -nocase -quiet -verbose
+get_gui_custom_commands tcl -regexp -nocase -quiet -verbose
+get_hierarchy_separator xdc -quiet -verbose
+get_highlighted_objects tcl -color_index -rgb -color -quiet -verbose
+get_interfaces tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_io_standards tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_iobanks xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_ip_upgrade_results tcl -srcset -quiet -verbose
+get_ipdefs tcl -name -regexp -nocase -filter -of_objects -all -quiet -verbose
+get_ips tcl -regexp -nocase -all -filter -gt_sources -gt_targets -exclude_bd_ips -of_objects -quiet -verbose
+get_kernels tcl -xo_path -quiet -verbose
+get_lib_cells tcl -regexp -filter -nocase -include_unsupported -device -of_objects -quiet -verbose
+get_lib_pins tcl -regexp -filter -nocase -of_objects -quiet -verbose
+get_libs tcl -regexp -filter -nocase -quiet -verbose
+get_macros xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_marked_objects tcl -rgb -color -quiet -verbose
+get_methodology_checks tcl -regexp -nocase -filter -abbrev -quiet -verbose
+get_methodology_violations tcl -name -regexp -filter -nocase -quiet -verbose
+get_msg_config tcl -id -severity -rules -limit -count -quiet -verbose
+get_nearest_site tcl -site -quiet -verbose
+get_net_delays tcl -of_objects -regexp -nocase -patterns -filter -to -interconnect_only -quiet -verbose
+get_nets xdc -hsc -hierarchical -regexp -nocase -filter -of_objects -match_style -top_net_of_hierarchical_group -segments -parent_net -boundary_type -quiet -verbose
+get_noc_channels tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_components tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_connections tcl -source -target -filter -quiet -verbose
+get_noc_interfaces tcl -mode -type -category -filter -quiet -verbose
+get_noc_logical_instances tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_logical_nets tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_logical_paths tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_model tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_noc_net_routes tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_nodes xdc -of_objects -regexp -nocase -filter -uphill -downhill -flyover -from -to -slls_between -quiet -verbose
+get_oracle_feature_specs tcl -regexp -nocase -filter -of_objects -part -quiet -verbose
+get_package_pins xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_param tcl -quiet -verbose
+get_partition_defs tcl -regexp -nocase -filter -quiet -verbose
+get_parts tcl -regexp -filter -of_objects -quiet -verbose
+get_path_groups xdc -regexp -nocase -quiet -verbose
+get_pblocks xdc -regexp -nocase -filter -of_objects -include_nested_pblocks -quiet -verbose
+get_pins xdc -hsc -hierarchical -regexp -nocase -leaf -filter -of_objects -match_style -include_replicated_objects -quiet -verbose
+get_pips xdc -of_objects -regexp -nocase -filter -uphill -downhill -from -to -quiet -verbose
+get_pkgpin_bytegroups xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_pkgpin_nibbles xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_ports xdc -regexp -nocase -filter -of_objects -match_style -scoped_to_current_instance -no_traverse -prop_thru_buffers -quiet -verbose
+get_power_rails xdc -regexp -nocase -filter -quiet -verbose
+get_pplocs tcl -nets -pins -count -unlocked -locked -level -wire -quiet -verbose
+get_pr_configurations tcl -regexp -nocase -filter -quiet -verbose
+get_primitives tcl -regexp -nocase -filter -part -retarget -macro -hierarchy -quiet -verbose
+get_projects tcl -regexp -nocase -filter -quiet -verbose
+get_property xdc -min -max -quiet -verbose
+get_qor_checks tcl -type -family -filter -of_objects -quiet -verbose
+get_qor_ruledecks tcl -filter -quiet -verbose
+get_qor_suggestions tcl -filter -quiet -verbose
+get_reconfig_modules tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_report_configs tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_runs tcl -regexp -nocase -filter -of_objects -quiet -verbose
+get_selected_objects tcl -primary -quiet -verbose
+get_sim_versions tcl -quiet -verbose
+get_simulators tcl -regexp -nocase -filter -quiet -verbose
+get_site_pins xdc -of_objects -regexp -nocase -filter -quiet -verbose
+get_site_pips xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_sites xdc -regexp -filter -nocase -range -of_objects -quiet -verbose
+get_slrs xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_speed_models xdc -of_objects -regexp -nocase -patterns -filter -speed_pattern -quiet -verbose
+get_template_bd_designs tcl -quiet -verbose
+get_tiles xdc -regexp -nocase -filter -of_objects -quiet -verbose
+get_timing_arcs xdc -from -to -filter -of_objects -quiet -verbose
+get_timing_paths tcl -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -delay_type -setup -hold -max_paths -nworst -unique_pins -slack_lesser_than -slack_greater_than -group -no_report_unconstrained -user_ignored -routable_nets -sort_by -filter -regexp -nocase -cell -quiet -verbose
+get_utilization tcl -cells -exclude_cells -pblocks -exclude_child_pblocks -exclude_non_assigned -supplyAsPblockAreaSLR -ranges -quiet -verbose
+get_waivers tcl -type -id -of_objects -regexp -filter -nocase -quiet -verbose
+get_wires xdc -regexp -nocase -filter -of_objects -uphill -downhill -from -to -quiet -verbose
+gets tcl
+glob tcl
+global tcl
+group_path xdc -name -weight -default -from -to -through -quiet -verbose
+has_dedicated_connection tcl -of_objects -quiet -verbose
+help tcl -category -args -syntax -long -prop -class -message -quiet -verbose
+highlight_objects tcl -color_index -rgb -color -leaf_cells -quiet -verbose
+history tcl
+if tcl
+implement_debug_core tcl -quiet -verbose
+implement_mig_cores tcl -output_dir -rtl_only -force -debug_output -quiet -verbose
+implement_xphy_cores tcl -output_dir -rtl_only -force -debug_output -update_delay_value_only -quiet -verbose
+import_files tcl -fileset -force -of_objects -norecurse -flat -relative_to -quiet -verbose
+import_ip tcl -srcset -name -quiet -verbose
+import_synplify tcl -copy_sources -quiet -verbose
+import_xise tcl -copy_sources -quiet -verbose
+import_xst tcl -copy_sources -quiet -verbose
+improve_timing tcl -quiet -verbose
+incr tcl
+infer_diff_pairs tcl -file_type -quiet -verbose
+info tcl
+install tcl -quiet -verbose
+install_encrypted_package tcl -repo -force -quiet -verbose
+instantiate_example_design tcl -design -hier -project -project_location -options -quiet -verbose
+instantiate_template_bd_design tcl -design -hier -options -quiet -verbose
+interp tcl
+iphys_opt_design tcl -fanout_opt -critical_cell_opt -replicate_cell -reconnect -placement_opt -forward_retime -backward_retime -net -cluster -place_cell -dsp_register_opt -bram_register_opt -uram_register_opt -shift_register_opt -cell -packing -unpacking -port -critical_pin_opt -restruct_opt -equ_drivers_opt -skipped_optimization -create_bufg -insert_negative_edge_ffs -hold_fix -slr_crossing_opt -shift_register_to_pipeline -auto_pipeline -pipeline_to_shift_register -control_set_opt -memory_rewire_opt -quiet -verbose
+is_part_supported tcl -vlnv -part -allowHiddenParts -quiet -verbose
+join tcl
+lappend tcl
+lassign tcl
+launch_chipscope_analyzer tcl -run -csproject -quiet -verbose
+launch_impact tcl -run -ipf -quiet -verbose
+launch_runs tcl -jobs -scripts_only -lsf -sge -cluster_configuration -dir -to_step -next_step -host -remote_cmd -email_to -email_all -pre_launch_script -post_launch_script -custom_script -force -quiet -verbose
+launch_sdk tcl -bit -bmm -workspace -lp -hwspec -quiet -verbose
+launch_simulation tcl -step -simset -mode -type -scripts_only -gui -exec -of_objects -absolute_path -install_path -gcc_install_path -noclean_dir -quiet -verbose
+lindex tcl
+link_design tcl -name -part -constrset -top -mode -pr_config -reconfig_partitions -partitions -ignore_timing -quiet -verbose
+linsert tcl
+lint_files tcl -quiet -verbose
+list tcl
+list_board_parameters tcl -quiet -verbose
+list_features tcl -quiet -verbose
+list_hierarchical_cells tcl -fileset -top_only -quiet -verbose
+list_param tcl -quiet -verbose
+list_property tcl -class -regexp -quiet -verbose
+list_property_value tcl -default -class -quiet -verbose
+list_repo_boards tcl -quiet -verbose
+list_targets tcl -quiet -verbose
+llength tcl
+load tcl
+load_core_init tcl -quiet -verbose
+load_features tcl -quiet -verbose
+load_msg_db tcl -file -quiet -verbose
+lock_design tcl -level -unlock -export -quiet -verbose
+lrange tcl
+lrepeat tcl
+lreplace tcl
+lreverse tcl
+lsearch tcl
+lset tcl
+lsort tcl
+make_diff_pair_ports xdc -quiet -verbose
+make_wrapper tcl -top -testbench -inst_template -fileset -import -force -quiet -verbose
+mark_objects tcl -color_index -rgb -color -quiet -verbose
+migrate_pblock xdc -name -names -to_sites -to_tiles -quiet -verbose
+modify_debug_ports tcl -probes -quiet -verbose
+move_dashboard_gadget tcl -name -row -col -dashboard -quiet -verbose
+move_files tcl -fileset -of_objects -quiet -verbose
+namespace tcl
+nlopt_child_process tcl -mainShmName -shmShift -workerId -intFolderPath -eNumber -quiet -verbose
+open tcl
+open_checkpoint tcl -part -ignore_timing -quiet -verbose
+open_example_project tcl -dir -rename_bdcell -force -in_process -quiet -verbose
+open_hw tcl
+open_hw_platform tcl -no_auto_upgrade -quiet -verbose
+open_impl_design tcl -quiet -verbose
+open_io_design tcl -name -part -constrset -quiet -verbose
+open_netlist_design tcl -name -run -part -constrset -top -mode -quiet -verbose
+open_placer_checkpoint tcl -phase -continue -quiet -verbose
+open_project tcl -part -read_only -quiet -verbose
+open_report tcl -file -append -console -name -return_string -quiet -verbose
+open_rtl_design tcl -name -part -constrset -top -rtl_skip_mlo -rtl_skip_ip -rtl_skip_constraints -quiet -verbose
+open_run tcl -name -pr_config -quiet -verbose
+opt_design tcl -retarget -propconst -sweep -bram_power_opt -remap -aggressive_remap -resynth_remap -resynth_area -resynth_seq_area -directive -muxf_remap -hier_fanout_limit -bufg_opt -mbufg_opt -shift_register_opt -dsp_register_opt -srl_remap_modes -control_set_merge -control_set_opt -merge_equivalent_drivers -carry_remap -debug_log -property_opt_only -quiet -verbose
+package tcl
+package_xo tcl -kernel_name -force -kernel_xml -output_kernel_xml -design_xml -ip_directory -parent_ip_directory -kernel_files -kernel_xml_args -kernel_xml_pipes -kernel_xml_connections -ctrl_protocol -xo_path -quiet -verbose
+phys_opt_design tcl -fanout_opt -placement_opt -routing_opt -slr_crossing_opt -insert_negative_edge_ffs -restruct_opt -interconnect_retime -lut_opt -casc_opt -cell_group_opt -critical_cell_opt -dsp_register_opt -bram_register_opt -uram_register_opt -bram_enable_opt -shift_register_opt -hold_fix -aggressive_hold_fix -retime -force_replication_on_nets -directive -critical_pin_opt -clock_opt -path_groups -tns_cleanup -sll_reg_hold_fix -memory_rewire_opt -quiet -verbose
+pid tcl
+pkg_mkIndex tcl
+place_cell tcl -quiet -verbose
+place_design tcl -directive -subdirective -no_timing_driven -eco -timing_summary -unplace -post_place_opt -no_psip -sll_align_opt -clock_vtree_type -no_bufg_opt -ultrathreads -no_noc_opt -net_delay_weight -quiet -verbose
+place_partpins tcl -num_locs_per_tile -start_tile -end_tile -quiet -verbose
+place_pblocks tcl -effort -utilization -quiet -verbose
+place_ports tcl -skip_unconnected_ports -check_only -iobank -quiet -verbose
+platform_verify tcl -reference -untrusted -in_memory -cell -quiet -verbose
+power_opt_design tcl -quiet -verbose
+pr_recombine tcl -cell -quiet -verbose
+pr_subdivide tcl -cell -subcells -quiet -verbose
+pr_verify tcl -full_check -file -initial -additional -in_memory -quiet -verbose
+precompile_kernel tcl -synthesis_options -kernel_name -force -output_xo -hw_platform -platform -user_ip_repo_paths -xo_path -quiet -verbose
+proc tcl
+proto_synth_design tcl -name -part -constrset -top -include_dirs -generic -verilog_define -flatten_hierarchy -gated_clock_conversion -directive -rtl -lint -file -dataflow -bufg -no_lc -shreg_min_size -mode -fsm_extraction -rtl_skip_mlo -rtl_skip_ip -rtl_skip_constraints -srl_style -keep_equivalent_registers -resource_sharing -cascade_dsp -control_set_opt_threshold -incremental_mode -max_bram -max_uram -max_dsp -max_bram_cascade_height -max_uram_cascade_height -retiming -no_retiming -no_srlextract -assert -no_timing_driven -sfcu -debug_log -quiet -verbose
+puts tcl
+pwd tcl
+read tcl
+read_aie_intf_solution tcl -cell -quiet -verbose
+read_bxn tcl -quiet -verbose
+read_checkpoint tcl -cell -incremental -directive -auto_incremental -fix_objects -dcp_cell_list -force_incr -quiet -verbose
+read_chipscope_cdc tcl -quiet -verbose
+read_csv tcl -quiet_diff_pairs -quiet -verbose
+read_design_id tcl -quiet -verbose
+read_edif tcl -quiet -verbose
+read_guide_info tcl -macros -clocks -advanced -slr_guidance -quiet -verbose
+read_hw tcl
+read_ip tcl -quiet -verbose
+read_iphys_opt_tcl tcl -fanout_opt -critical_cell_opt -replicate_cell -reconnect -placement_opt -forward_retime -backward_retime -dsp_register_opt -bram_register_opt -uram_register_opt -shift_register_opt -shift_register_to_pipeline -auto_pipeline -pipeline_to_shift_register -control_set_opt -critical_pin_opt -restruct_opt -equ_drivers_opt -include_skipped_optimizations -create_bufg -insert_negative_edge_ffs -hold_fix -slr_crossing_opt -memory_rewire_opt -quiet -verbose
+read_mem tcl -quiet -verbose
+read_noc_solution tcl -file -no_update -quiet -verbose
+read_qor_suggestions tcl -quiet -verbose
+read_saif tcl -strip_path -no_strip -out_file -quiet -verbose
+read_schematic tcl -name -quiet -verbose
+read_twx tcl -cell -pblock -quiet -verbose
+read_ucf tcl -cells -ref -quiet_diff_pairs -quiet -verbose
+read_vcd tcl -strip_path -no_strip -out_file -quiet -verbose
+read_verilog tcl -library -sv -quiet -verbose
+read_vhdl tcl -library -vhdl2008 -vhdl2019 -quiet -verbose
+read_waivers tcl -type -cleanup -file -quiet -verbose
+read_xdc tcl -cells -ref -quiet_diff_pairs -mode -unmanaged -no_add -quiet -verbose
+read_xdef tcl -print_release_version -no_routing -no_clear -cell -strict -no_clear_prog_delay -quiet -verbose
+redo tcl -list -quiet -verbose
+refresh_design tcl -part -quiet -verbose
+refresh_meminit tcl -quiet -verbose
+regexp tcl
+register_proc tcl -quiet -verbose
+register_simulator tcl -description -bootstrap -quiet -verbose
+regsub tcl
+reimport_files tcl -force -quiet -verbose
+remove_annotated_delay tcl -from -to -all -of_objects -quiet -verbose
+remove_cell tcl -quiet -verbose
+remove_cells_from_pblock xdc -quiet -verbose
+remove_cluster_configurations tcl -quiet -verbose
+remove_custom_timing_model tcl -all -quiet -verbose
+remove_drc_checks tcl -of_objects -regexp -nocase -filter -ruledeck -quiet -verbose
+remove_files tcl -fileset -quiet -verbose
+remove_from_power_rail xdc -power_sources -quiet -verbose
+remove_gui_custom_command_args tcl -command_name -quiet -verbose
+remove_gui_custom_commands tcl -quiet -verbose
+remove_net tcl -prune -quiet -verbose
+remove_pin tcl -quiet -verbose
+remove_port tcl -quiet -verbose
+rename tcl
+rename_cell tcl -to -quiet -verbose
+rename_net tcl -to -quiet -verbose
+rename_pin tcl -to -quiet -verbose
+rename_port tcl -to -quiet -verbose
+rename_ref tcl -ref -to -prefix_all -quiet -verbose
+reorder_files tcl -fileset -before -after -front -back -auto -disable_unused -quiet -verbose
+report_accelerator_utilization tcl -file -name -json -kernels -quiet -verbose
+report_bus_skew tcl -delay_type -setup -hold -no_detailed_paths -max_paths -nworst -unique_pins -path_type -sort_by_slack -input_pins -no_header -significant_digits -file -append -return_string -warn_on_violation -rpx -cells -quiet -verbose
+report_carry_chains tcl -file -append -return_string -cell -max_chains -quiet -verbose
+report_cdc tcl -from -to -cells -details -summary -all_checks_per_endpoint -severity -no_header -show_waiver -no_waiver -waived -file -append -return_string -name -quiet -verbose
+report_clock tcl
+report_clock_interaction tcl -from -to -delay_type -setup -hold -significant_digits -no_header -file -append -name -return_string -cells -quiet -verbose
+report_clock_networks tcl -file -append -name -return_string -endpoints_only -levels -expand_buckets -suppress_endpoints -clocks -unconstrained_roots -quiet -verbose
+report_clock_utilization tcl -file -append -write_xdc -cells -clock_roots_only -return_string -name -quiet -verbose
+report_clocks tcl -file -append -return_string -quiet -verbose
+report_compile_order tcl -fileset -missing_instances -constraints -sources -used_in -file -append -of_objects -quiet -verbose
+report_config_implementation tcl -file -force -append -return_string -quiet -verbose
+report_config_inter_slr_muxing tcl -file -append -force -return_string -quiet -verbose
+report_config_timing tcl -file -append -name -return_string -all -no_header -rpx -quiet -verbose
+report_constant_paths tcl -max_paths_per_endpoint -column_style -file -append -no_header -of_objects -return_string -quiet -verbose
+report_control_sets tcl -file -append -hierarchical -hierarchical_depth -sort_by -cells -return_string -quiet -verbose
+report_datasheet tcl -significant_digits -file -append -return_string -sort_by -name -show_all_corners -show_oe_timing -group -rpx -quiet -verbose
+report_debug_core tcl -file -append -return_string -full_path -quiet -verbose
+report_delay_model tcl -file -append -return_string -all -quiet -verbose
+report_design_analysis tcl -file -csv -append -return_string -complexity -cells -bounding_boxes -hierarchical_depth -rent_greater_than -instances_greater_than -instances_lesser_than -av_fanout_greater_than -congestion -min_congestion_level -timing -setup -hold -show_all -full_logical_pin -routed_vs_estimated -logic_level_distribution -logic_level_dist_paths -min_level -max_level -return_timing_paths -of_timing_paths -max_paths -extend -routes -end_point_clocks -logic_levels -qor_summary -json -name -no_pr_attribute -quiet -verbose
+report_dfx_summary xdc -file -return_string -append -force -quiet -verbose
+report_disable_timing tcl -user_disabled -column_style -file -append -cells -return_string -quiet -verbose
+report_drc tcl -name -upgrade_cw -checks -ruledecks -file -rpx -append -waived -no_waivers -return_string -quiet -verbose
+report_environment tcl -file -format -append -return_string -quiet -verbose
+report_exceptions tcl -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -ignored -scope_override -summary -coverage -ignored_objects -count_objects -write_merged_exceptions -write_valid_exceptions -no_header -file -append -return_string -name -quiet -verbose
+report_fit tcl -alt -long -lat -devices -time -temp -revised_packaging_model -file -quiet -verbose
+report_guide_info tcl -quiet -verbose
+report_high_fanout_nets tcl -file -format -append -ascending -timing -histogram -load_types -clock_regions -slr -max_nets -fanout_greater_than -fanout_lesser_than -name -cells -clocks -return_string -quiet -verbose
+report_incremental_reuse tcl -file -append -cells -hierarchical -hierarchical_depth -return_string -quiet -verbose
+report_io tcl -file -name -append -format -return_string -quiet -verbose
+report_ip_status tcl -name -file -append -return_string -license_status -resource_data -quiet -verbose
+report_methodology tcl -name -cells -checks -file -rpx -append -waived -no_waivers -slack_lesser_than -return_string -merge_exceptions -quiet -verbose
+report_noc_addresses tcl -regexp -nocase -filter -of_objects -all -quiet -verbose
+report_npi_addresses tcl -regexp -nocase -filter -of_objects -all -quiet -verbose
+report_operating_conditions tcl -voltage -voltage_range -grade -process -junction_temp -ambient_temp -thetaja -thetasa -airflow -heatsink -thetajb -board -board_temp -board_layers -design_power_budget -all -file -return_string -append -supply_current_budget -quiet -verbose
+report_param tcl -file -append -non_default -return_string -quiet -verbose
+report_phys_opt tcl -file -append -return_string -quiet -verbose
+report_pipeline_analysis tcl -cells -verbose -clocks -file -include_paths_to_pipeline -append -max_added_latency -report_loops -return_string -quiet
+report_place_status tcl -return_sites -return_string -file -append -of_objects -site_type -list_all_sites -dump_placement -placement_type -quiet -verbose
+report_power tcl -no_propagation -hier -hierarchical_depth -vid -advisory -file -name -format -xpe -l -return_string -append -rpx -quiet -verbose
+report_power_opt tcl -cell -file -format -name -append -return_string -quiet -verbose
+report_pr_configuration_analysis tcl -complexity -clocking -timing -cells -dcps -rent -nworst -file -quiet -verbose
+report_property tcl -all -class -return_string -file -append -regexp -quiet -verbose
+report_pulse_width tcl -file -append -name -return_string -warn_on_violation -all_violators -significant_digits -limit -min_period -max_period -low_pulse -high_pulse -max_skew -min_skew -clocks -no_header -cells -rpx -quiet -verbose
+report_qor_assessment tcl -file -csv_output_dir -name -append -exclude_methodology_checks -max_paths -return_string -full_assessment_details -quiet -verbose
+report_qor_suggestions tcl -file -csv_output_dir -name -append -return_string -max_strategies -max_paths -no_split -report_all_suggestions -cells -of_objects -quiet -verbose
+report_ram_utilization tcl -append -file -csv -return_string -cells -include_path_info -include_lutram -quiet -verbose
+report_route_status tcl -return_nets -return_string -file -append -of_objects -route_type -list_all_nets -show_all -dump_routes -has_routing -boolean_check -ignore_cache -to_load -quiet -verbose
+report_run_status tcl -quiet -verbose
+report_sdx_utilization tcl -file -name -kernels -quiet -verbose
+report_seu tcl -file -append -return_string -quiet -verbose
+report_sim_device tcl -part -file -append -return_string -quiet -verbose
+report_sim_version tcl -part -file -append -return_string -unisim -quiet -verbose
+report_simlib_info tcl -file -append -quiet -verbose
+report_ssn tcl -name -return_string -format -file -append -phase -quiet -verbose
+report_switching_activity tcl -static_probability -signal_rate -toggle_rate -default_static_probability -default_toggle_rate -average -file -return_string -append -hier -all -type -quiet -verbose
+report_synchronizer_mtbf tcl -file -append -return_string -warn_if_mtbf_below -quiet -no_header -report_endpoints -verbose
+report_timing tcl -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -delay_type -setup -hold -max_paths -nworst -unique_pins -path_type -input_pins -no_header -no_reused_label -slack_lesser_than -slack_greater_than -group -sort_by -no_report_unconstrained -user_ignored -of_objects -significant_digits -column_style -file -append -name -no_pr_attribute -no_pblock -routable_nets -return_string -warn_on_violation -cells -rpx -quiet -verbose
+report_timing_summary tcl -check_timing_verbose -delay_type -no_detailed_paths -setup -hold -max_paths -nworst -unique_pins -path_type -no_reused_label -input_pins -no_pr_attribute -no_pblock -routable_nets -slack_lesser_than -report_unconstrained -significant_digits -no_header -file -append -name -return_string -warn_on_violation -datasheet -cells -rpx -quiet -verbose
+report_transformed_primitives tcl -file -append -return_string -quiet -verbose
+report_ucf_timing tcl -file -append -name -return_string -speed -from -to -thru -min_max -transition -sort_by -interconnect_type -maxpaths -nworst -required_times -quiet -verbose
+report_utilization tcl -file -append -pblocks -evaluate_pblock -exclude_child_pblocks -exclude_non_assigned -cells -return_string -slr -packthru -name -no_primitives -omit_locs -hierarchical -spreadsheet_file -spreadsheet_table -spreadsheet_depth -hierarchical_depth -hierarchical_percentages -quiet -verbose
+report_waivers tcl -file -type -write_valid_waivers -write_ignored_waivers -append -return_string -show_msgs_with_no_waivers -quiet -verbose
+reset_drc tcl -name -quiet -verbose
+reset_drc_check tcl -quiet -verbose
+reset_methodology tcl -name -quiet -verbose
+reset_methodology_check tcl -quiet -verbose
+reset_msg_config tcl -string -id -severity -limit -suppress -count -default_severity -regexp -quiet -verbose
+reset_msg_count tcl -quiet -verbose
+reset_operating_conditions xdc -voltage -grade -process -junction_temp -ambient_temp -thetaja -thetasa -airflow -heatsink -thetajb -board -board_temp -board_layers -design_power_budget -supply_current_budget -quiet -verbose
+reset_param tcl -quiet -verbose
+reset_project tcl -exclude_runs -exclude_ips -exclude_sim_runs -quiet -verbose
+reset_property tcl -quiet -verbose
+reset_runs tcl -prev_step -from_step -quiet -verbose
+reset_simulation tcl -mode -type -quiet -verbose
+reset_ssn tcl -quiet -verbose
+reset_switching_activity xdc -default -type -hier -all -no_deassert_resets -quiet -verbose
+reset_target tcl -quiet -verbose
+reset_timing tcl -invalid -clock_reservation -quiet -verbose
+reset_ucf tcl -quiet -verbose
+resize_net_bus tcl -from -to -quiet -verbose
+resize_pblock xdc -add -remove -from -to -replace -locs -quiet -verbose
+resize_pin_bus tcl -from -to -quiet -verbose
+resize_port_bus tcl -from -to -quiet -verbose
+resynth_module tcl -input -output -quiet -verbose
+return tcl
+route_design tcl -unroute -release_memory -nets -physical_nets -pins -directive -tns_cleanup -no_timing_driven -preserve -delay -auto_delay -max_delay -min_delay -timing_summary -finalize -ultrathreads -eco -no_psir -quiet -verbose
+run_noc_compiler tcl -quiet -verbose
+save_constraints tcl -force -quiet -verbose
+save_constraints_as tcl -dir -target_constrs_file -quiet -verbose
+save_project_as tcl -scan_for_includes -exclude_run_results -include_local_ip_cache -force -quiet -verbose
+save_waivers tcl -type -file -quiet -verbose
+scan tcl
+seek tcl
+select_objects tcl -add -quiet -verbose
+send_gid_msg tcl -continue -id -ssname -severity -description -resolution -quiet -verbose
+send_msg_id tcl -continue -quiet -verbose
+set tcl
+set_annotated_delay tcl -from -to -cell -net -min -max -of_objects -quiet -verbose
+set_bus_skew xdc -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -quiet -verbose
+set_case_analysis xdc -quiet -verbose
+set_clock_groups xdc -name -logically_exclusive -physically_exclusive -asynchronous -group -quiet -verbose
+set_clock_latency xdc -clock -rise -fall -min -max -source -late -early -quiet -verbose
+set_clock_sense xdc -positive -negative -stop_propagation -clocks -quiet -verbose
+set_clock_uncertainty xdc -setup -hold -from -rise_from -fall_from -to -rise_to -fall_to -quiet -verbose
+set_data_check xdc -from -to -rise_from -fall_from -rise_to -fall_to -setup -hold -clock -quiet -verbose
+set_delay_model tcl -interconnect -quiet -verbose
+set_dfx_footprint tcl -regexp -nocase -filter -of_objects -quiet -verbose
+set_disable_timing xdc -from -to -quiet -verbose
+set_external_delay xdc -from -to -min -max -add -quiet -verbose
+set_false_path xdc -setup -hold -rise -fall -reset_path -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -quiet -verbose
+set_hierarchy_separator xdc -quiet -verbose
+set_input_delay xdc -clock -reference_pin -clock_fall -rise -fall -max -min -add_delay -network_latency_included -source_latency_included -quiet -verbose
+set_input_jitter xdc -quiet -verbose
+set_ip_msg_config xdc -synth_msg -idlist -quiet -verbose
+set_load xdc -rise -fall -max -min -quiet -verbose
+set_logic_dc xdc -quiet -verbose
+set_logic_one xdc -quiet -verbose
+set_logic_unconnected xdc -quiet -verbose
+set_logic_zero xdc -quiet -verbose
+set_max_delay xdc -rise -fall -reset_path -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -datapath_only -quiet -verbose
+set_max_time_borrow xdc -quiet -verbose
+set_min_delay xdc -rise -fall -reset_path -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -quiet -verbose
+set_msg_config tcl -id -string -severity -limit -new_severity -suppress -regexp -quiet -verbose
+set_multicycle_path xdc -setup -hold -rise -fall -start -end -reset_path -from -rise_from -fall_from -to -rise_to -fall_to -through -rise_through -fall_through -quiet -verbose
+set_noc_frequency tcl -quiet -verbose
+set_noc_phase tcl -phase_group -phase -master_instance -slave_instance -read_bandwidth -write_bandwidth -mode -port -quiet -verbose
+set_operating_conditions xdc -voltage -grade -process -junction_temp -ambient_temp -thetaja -thetasa -airflow -heatsink -thetajb -board -board_temp -board_layers -design_power_budget -supply_current_budget -quiet -verbose
+set_output_delay xdc -clock -reference_pin -clock_fall -rise -fall -max -min -add_delay -network_latency_included -source_latency_included -quiet -verbose
+set_package_pin_val xdc -quiet -verbose
+set_param tcl -quiet -verbose
+set_part tcl -quiet -verbose
+set_power_opt xdc -include_cells -exclude_cells -clocks -cell_types -quiet -verbose
+set_propagated_clock xdc -quiet -verbose
+set_property xdc -dict -quiet -verbose
+set_speed_grade tcl -temperature -quiet -verbose
+set_switching_activity xdc -toggle_rate -default_toggle_rate -type -all -static_probability -default_static_probability -signal_rate -hier -deassert_resets -quiet -verbose
+set_system_jitter xdc -quiet -verbose
+set_units xdc -capacitance -current -voltage -power -resistance -altitude -quiet -verbose
+setup_pr_configurations tcl -partitions -use_netlist -force -run -dfx_mode -quiet -verbose
+show_objects tcl -name -quiet -verbose
+show_schematic tcl -add -remove -regenerate -pin_pairs -name -quiet -verbose
+socket tcl
+source tcl -encoding -notrace -quiet -verbose
+split tcl
+split_diff_pair_ports tcl -quiet -verbose
+start_gui tcl -verbose
+start_ip_gui tcl -vlnv -ip -module_name -ipdef -quiet -verbose
+startgroup tcl -try -quiet -verbose
+stop_gui tcl -verbose
+string tcl
+strip_logic_functions tcl -cells -exclude_cells -quiet -verbose
+structured_placement xdc -file -force -apply -pblock_height_limit -pblock_size_limit -quiet -verbose
+subst tcl
+swap_locs tcl -quiet -verbose
+switch tcl
+synth_ip tcl -force -quiet -verbose
+tandem_verify tcl -reference_dcp -untrusted_dcp -full_check -quiet -verbose
+tell tcl
+terminate_runs tcl -quiet -verbose
+tie_unused_pins tcl -of_objects -quiet -verbose
+time tcl
+trace tcl
+undo tcl -list -quiet -verbose
+unhighlight_objects tcl -color_index -rgb -color -leaf_cells -quiet -verbose
+uninstall tcl -quiet -verbose
+unknown tcl
+unload tcl
+unmark_objects tcl -color_index -rgb -color -quiet -verbose
+unplace_cell tcl -quiet -verbose
+unregister_proc tcl -quiet -verbose
+unselect_objects tcl -quiet -verbose
+unset tcl
+update tcl
+update_calibration_scheme tcl -quiet -verbose
+update_clock_routing tcl -pin -net -quiet -verbose
+update_compile_order tcl -force_gui -fileset -quiet -verbose
+update_design tcl -cells -strict -from_file -from_design -from_cell -black_box -buffer_ports -quiet -verbose
+update_files tcl -from_files -norecurse -to_files -filesets -force -report_only -quiet -verbose
+update_ip_catalog tcl -rebuild -add_ip -delete_ip -delete_mult_ip -disable_ip -enable_ip -add_interface -create_index -repo_path -update_module_ref -quiet -verbose
+update_macro xdc -absolute_grid -quiet -verbose
+update_module_reference tcl -quiet -verbose
+update_noc_qos tcl -force -quiet -verbose
+update_sw_parameters tcl -quiet -verbose
+update_timing tcl -full -quiet -verbose
+upgrade_ip tcl -srcset -vlnv -log -quiet -verbose
+upgrade_project tcl -migrate_output_products -log -migrate_to_inline_hdl -quiet -verbose
+uplevel tcl
+upvar tcl
+validate_board_files tcl -doctype_inject -quiet -verbose
+validate_cluster_configurations tcl -quiet -verbose
+validate_hw_platform tcl -verbose -quiet
+validate_ixc_design tcl -check_phy_connectivity -quiet -verbose
+validate_noc tcl -force -part -pr_config -quiet -verbose
+variable tcl
+version tcl -short -quiet -verbose
+vwait tcl
+wait_on_runs tcl -timeout -exit_condition -quiet -verbose
+webserver tcl -start -stop -open -external -browser -port -key -quiet -verbose
+webtalk_add_data tcl -client -context -key -value -desc -html -quiet -verbose
+webtalk_dump_data tcl -quiet -verbose
+webtalk_init tcl -webtalk_dir -quiet -verbose
+webtalk_register_client tcl -client -quiet -verbose
+webtalk_terminate tcl -quiet -verbose
+webtalk_transmit tcl -clientid -regid -xml -html -wdm -intro -curlverbose -quiet -verbose
+while tcl
+write_abstract_shell tcl -cell -force -quiet -verbose
+write_aie_intf_constraints tcl -no_fixed_only -cell -force -quiet -verbose
+write_bitstream tcl -force -verbose -raw_bitfile -no_binary_bitfile -mask_file -readback_file -logic_location_file -bin_file -reference_bitfile -cell -no_partial_bitfile -quiet
+write_bmm tcl -force -quiet -verbose
+write_bsdl tcl -force -bsd -quiet -verbose
+write_bxn tcl -force -quiet -verbose
+write_cfgmem tcl -force -format -size -interface -checksum -disablebitswap -loadbit -loaddata -quiet -verbose
+write_checkpoint tcl -force -cell -logic_function_stripped -encrypt -key -quiet -verbose
+write_chipscope_archive tcl -rp -force -quiet -verbose
+write_csv tcl -force -quiet -verbose
+write_debug_probes tcl -cell -no_partial_ltxfile -force -quiet -verbose
+write_device_image tcl -force -verbose -raw_partitions -mask_file -logic_location_file -cell -no_pdi -no_partial_pdifile -quiet
+write_edif tcl -pblocks -cell -force -security_mode -logic_function_stripped -quiet -verbose
+write_fdts tcl -force -quiet -verbose
+write_guide_info tcl -quiet -verbose
+write_hw tcl
+write_hw_emu_dir tcl -force -quiet -verbose
+write_hw_platform tcl -fixed -force -include_bit -include_bin -include_sim_content -minimal -hw -hw_emu -rp -rm -static -quiet -verbose
+write_hw_platform_metadata tcl -quiet -verbose
+write_hwdef tcl -force -quiet -verbose
+write_hwx tcl -force -bit -bin -ll -msk -nky -rbt -ltx -quiet -verbose
+write_ibis tcl -force -allmodels -nopin -no_pin_mapping -truncate -component_name -ibs -pkg -quiet -verbose
+write_inferred_xdc tcl -force -all -append -async_clocks -all_async_reg -clock_groups -clocks -excl_clocks -exceptions -io_constraints -merge_existing_constraints -name -quiet -verbose
+write_ip_tcl tcl -force -no_ip_version -ip_name -multiple_files -quiet -verbose
+write_iphys_opt_tcl tcl -place -binary -quiet -verbose
+write_mem_info tcl -cell -no_partial_mmi -force_detect_xpm -force -quiet -verbose
+write_messages tcl -severity -force -message_db -suppression -modified_severity -quiet -verbose
+write_noc_solution tcl -file -quiet -verbose
+write_placer_checkpoint tcl -force -quiet -verbose
+write_project_tcl tcl -paths_relative_to -origin_dir_override -target_proj_dir -force -all_properties -no_copy_sources -absolute_remote_path -no_ip_version -absolute_path -dump_project_info -use_bd_files -no_bd_xlnoc -internal -validate -ignore_msg_control_rules -quiet -verbose
+write_qor_suggestions tcl -strategy_dir -tcl_output_dir -force -of_objects -disable_dont_touch -quiet -verbose
+write_readback_instances tcl -quiet -verbose
+write_schematic tcl -force -format -orientation -scope -name -quiet -verbose
+write_sdf tcl -process_corner -cell -filter_cell -rename_top -force -mode -gzip -multithread -quiet -verbose
+write_sysdef tcl -force -hwdef -bitfile -pdifile -meminfo -quiet -verbose
+write_ucf tcl -no_fixed_only -constraints -pblocks -cell -quiet -verbose
+write_verilog tcl -cell -mode -lib -port_diff_buffers -write_all_overrides -keep_vcc_gnd -rename_top -sdf_anno -sdf_file -force -include_xilinx_libs -logic_function_stripped -skip_clock_attributes -quiet -verbose
+write_vhdl tcl -cell -mode -lib -port_diff_buffers -write_all_overrides -keep_vcc_gnd -rename_top -arch_only -force -include_xilinx_libs -quiet -verbose
+write_waivers tcl -type -objects -return_string -force -quiet -verbose
+write_xdc tcl -no_fixed_only -constraints -cell -sdc -no_tool_comments -force -exclude_timing -include_noc -exclude_physical -add_netlist_placement -logic_function_stripped -type -write_id -exclude_cells -quiet -verbose
+write_xdef tcl -print_release_version -force -no_routing -mode -cell -quiet -verbose
+writeback_frames tcl -reference_file -update_file -force -quiet -verbose

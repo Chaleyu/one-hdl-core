@@ -1,8 +1,19 @@
+mod members;
 use hdl_core::{Document, Workspace};
 use hdl_verilog::{contains, Module, Verilog};
+use members::{member, Kind};
 use tower_lsp::lsp_types::*;
 
 type Index = Workspace<Verilog>;
+
+pub fn structure(module: &Module) -> serde_json::Value {
+    serde_json::json!({
+        "kind":module.kind, "name":module.name, "selection":module.selection,
+        "range":module.range, "parameters":module.parameters, "ports":module.ports,
+        "instances":module.instances, "parameterDetails":module.parameter_details,
+        "portDetails":module.port_details
+    })
+}
 
 pub fn supports(d: &TextDocumentItem) -> bool {
     matches!(
@@ -68,17 +79,37 @@ fn target<'a>(w: &'a Index, p: &TextDocumentPositionParams) -> Option<(&'a str, 
 }
 
 pub fn definition(w: &Index, p: &TextDocumentPositionParams) -> Option<Location> {
-    w.definition(&p.text_document.uri, target(w, p)?.0)
+    if let Some(binding) = member(w, p) {
+        return Some(binding.declaration());
+    }
+    let uri = &p.text_document.uri;
+    if let Some(local) = w
+        .docs
+        .get(uri)?
+        .analysis
+        .modules
+        .iter()
+        .find_map(|m| m.locals.definition(p.position))
+    {
+        return (!contains(local.selection, p.position))
+            .then(|| Location::new(uri.clone(), local.selection));
+    }
+    w.definition(uri, target(w, p)?.0)
 }
 
 pub fn hover(w: &Index, p: &TextDocumentPositionParams) -> Option<Hover> {
-    let (name, range) = target(w, p)?;
-    let (_, m) = resolve(w, &p.text_document.uri, name)?;
+    let (range, value) = if let Some(binding) = member(w, p) {
+        (binding.origin, binding.description())
+    } else {
+        let (name, range) = target(w, p)?;
+        let (_, m) = resolve(w, &p.text_document.uri, name)?;
+        (range, m.instantiate())
+    };
     Some(Hover {
         range: Some(range),
         contents: HoverContents::Scalar(MarkedString::LanguageString(LanguageString {
             language: "systemverilog".into(),
-            value: m.instantiate(),
+            value,
         })),
     })
 }
@@ -88,7 +119,26 @@ pub fn completion(w: &Index, p: &TextDocumentPositionParams) -> Option<Vec<Compl
     let doc = w.docs.get(uri)?;
     for m in &doc.analysis.modules {
         for i in &m.instances {
-            if contains(i.range, p.position) {
+            let context = if i
+                .parameter_bindings
+                .range
+                .is_some_and(|r| contains(r, p.position))
+            {
+                Some((Kind::Parameter, &i.parameter_bindings))
+            } else if contains(i.range, p.position) {
+                Some((Kind::Port, &i.port_bindings))
+            } else {
+                None
+            };
+            if let Some((kind, bindings)) = context {
+                if bindings.mixed
+                    || bindings
+                        .arguments
+                        .iter()
+                        .any(|r| r.start <= p.position && p.position <= r.end)
+                {
+                    return None;
+                }
                 let prefix = doc
                     .source()
                     .line_prefix(p.position)?
@@ -102,13 +152,14 @@ pub fn completion(w: &Index, p: &TextDocumentPositionParams) -> Option<Vec<Compl
                 };
                 let (_, decl) = resolve(w, uri, &i.target)?;
                 return Some(
-                    decl.ports
+                    kind.entries(decl)
                         .iter()
-                        .filter(|port| !i.connected.contains(port))
-                        .map(|port| CompletionItem {
+                        .enumerate()
+                        .filter(|(_, port)| !bindings.names.iter().any(|b| &b.name == *port))
+                        .map(|(idx, port)| CompletionItem {
                             label: port.clone(),
                             kind: Some(CompletionItemKind::FIELD),
-                            detail: Some(format!("{} port", decl.name)),
+                            detail: Some(kind.detail(decl, idx)),
                             insert_text: Some(format!("{dot}{port}({port})")),
                             ..Default::default()
                         })
@@ -138,7 +189,7 @@ pub fn completion(w: &Index, p: &TextDocumentPositionParams) -> Option<Vec<Compl
     )
 }
 
-pub fn connect_ports(w: &Index, p: CodeActionParams) -> Option<CodeAction> {
+pub fn connect_ports(w: &Index, p: CodeActionParams, versioned: bool) -> Option<CodeAction> {
     if let Some(only) = p.context.only {
         if !only
             .iter()
@@ -155,21 +206,51 @@ pub fn connect_ports(w: &Index, p: CodeActionParams) -> Option<CodeAction> {
         .iter()
         .flat_map(|m| &m.instances)
         .find(|i| contains(i.range, p.range.start) || contains(i.target_range, p.range.start))?;
-    let range = i.empty?;
     let (_, decl) = resolve(w, &uri, &i.target)?;
-    if decl.ports.is_empty() {
-        return None;
-    }
+    let missing = decl.missing_ports(i)?;
+    let range = if let Some(range) = i.empty {
+        range
+    } else {
+        let pos = i.port_bindings.append_after?.end;
+        Range::new(pos, pos)
+    };
     let line = doc.source().line_prefix(range.start)?;
     let indent = &line[..line.len() - line.trim_start().len()];
-    let new_text = format!("\n{indent}    {}\n{indent}", decl.connections(indent));
+    let eol = if doc.source().text().contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let padding = if i.empty.is_some() || range.start.line == i.selection.start.line {
+        "    "
+    } else {
+        ""
+    };
+    let prefix = format!("{eol}{indent}{padding}");
+    let connections = missing
+        .iter()
+        .map(|name| format!(".{name}({name})"))
+        .collect::<Vec<_>>()
+        .join(&format!(",{prefix}"));
+    let new_text = if i.empty.is_some() {
+        format!("{prefix}{connections}{eol}{indent}")
+    } else {
+        format!(",{prefix}{connections}")
+    };
+    let text_edit = TextEdit { range, new_text };
+    let mut edit = WorkspaceEdit::default();
+    if versioned {
+        edit.document_changes = Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+            text_document: OptionalVersionedTextDocumentIdentifier::new(uri, doc.version()),
+            edits: vec![OneOf::Left(text_edit)],
+        }]));
+    } else {
+        edit.changes = Some([(uri, vec![text_edit])].into());
+    }
     Some(CodeAction {
-        title: format!("Connect ports of {}", i.name),
+        title: format!("Connect ports of {}: {}", i.name, missing.join(", ")),
         kind: Some(CodeActionKind::REFACTOR_REWRITE),
-        edit: Some(WorkspaceEdit {
-            changes: Some([(uri, vec![TextEdit { range, new_text }])].into()),
-            ..Default::default()
-        }),
+        edit: Some(edit),
         ..Default::default()
     })
 }
@@ -250,7 +331,26 @@ pub fn outgoing(w: &Index, from: CallHierarchyItem) -> Vec<CallHierarchyOutgoing
 }
 
 pub fn references(w: &Index, p: ReferenceParams) -> Option<Vec<Location>> {
-    let decl = prepare(w, &p.text_document_position)?;
+    let pos = &p.text_document_position;
+    if let Some(binding) = member(w, pos) {
+        return Some(binding.references(w, p.context.include_declaration));
+    }
+    let uri = &pos.text_document.uri;
+    for m in &w.docs.get(uri)?.analysis.modules {
+        if let Some(local) = m.locals.definition(pos.position) {
+            let mut ranges = m.locals.references(local);
+            if p.context.include_declaration {
+                ranges.insert(0, local.selection)
+            }
+            return Some(
+                ranges
+                    .into_iter()
+                    .map(|r| Location::new(uri.clone(), r))
+                    .collect(),
+            );
+        }
+    }
+    let decl = prepare(w, pos)?;
     let mut refs = vec![];
     if p.context.include_declaration {
         refs.push(Location::new(decl.uri.clone(), decl.selection_range))

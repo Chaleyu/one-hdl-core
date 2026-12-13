@@ -1,0 +1,14 @@
+[package]
+name = "hdl-tcl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Static Tcl and XDC analysis and navigation for One HDL"
+
+[dependencies]
+hdl-core = { path = "../hdl-core" }
+lsp-types = "0.94.1"
+serde = { version = "1", features = ["derive"] }
+tree-sitter = "0.25"
+tree-sitter-tcl = { git = "https://github.com/tree-sitter-grammars/tree-sitter-tcl", rev = "90e87ed495a04fd0bf18db4be12b7033cd7402f6" }

@@ -26,6 +26,8 @@ def main(output):
     packages = data["packages"]
     dirs = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
     notices = [(root / "LICENSE").read_text(encoding="utf-8")]
+    notices.append("Vivado 2024.2 command and option names (Gladtbam/vivado-completion)\n" +
+                   (root / "crates/hdl-tcl/data/LICENSE.Gladtbam-MIT").read_text(encoding="utf-8"))
     # The Rust runtime and proc-macro crates omit license files in their crates.io archives.
     siblings = {"tree-sitter": "tree-sitter-language", "tower-lsp-macros": "tower-lsp"}
     for p in sorted(packages, key=lambda x: (x["name"], x["version"])):
@@ -45,7 +47,7 @@ def main(output):
     shutil.copy2(Path(data["target_directory"]) / "release" / filename, binary)
     if sys.platform == "darwin":
         run("strip", "-x", str(binary))
-    version = next(p["version"] for p in packages if p["name"] == "one-hdl-lsp")
+    version = next(p["version"] for p in packages if p["name"] == "hdl-lsp")
     assert run(str(binary), "--version").strip() == f"one-hdl-lsp {version}"
     (output / "LICENSES.txt").write_text("\n\n".join(notices), encoding="utf-8")
     metadata = {"version": version, "host": host, "file": filename,

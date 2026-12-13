@@ -277,5 +277,205 @@
       "uri": "file:///contract.sv",
       "version": 1
     }
+  },
+  {
+    "source": "module counter #(parameter WIDTH = 8)(input logic clk, rst_n, output logic [WIDTH-1:0] count); endmodule\r\nmodule top; /*🚀*/ counter #(.WIDTH(16)) u_counter(.clk(clk), .count(q)); endmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [],
+          "kind": "module",
+          "name": "counter",
+          "parameters": [
+            "WIDTH"
+          ],
+          "ports": [
+            "clk",
+            "rst_n",
+            "count"
+          ],
+          "range": {
+            "end": {
+              "character": 104,
+              "line": 0
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 14,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        },
+        {
+          "instances": [
+            {
+              "connected": [
+                "clk",
+                "count"
+              ],
+              "empty": null,
+              "generated": false,
+              "name": "u_counter",
+              "range": {
+                "end": {
+                  "character": 72,
+                  "line": 1
+                },
+                "start": {
+                  "character": 41,
+                  "line": 1
+                }
+              },
+              "selection": {
+                "end": {
+                  "character": 50,
+                  "line": 1
+                },
+                "start": {
+                  "character": 41,
+                  "line": 1
+                }
+              },
+              "target": "counter",
+              "targetRange": {
+                "end": {
+                  "character": 26,
+                  "line": 1
+                },
+                "start": {
+                  "character": 19,
+                  "line": 1
+                }
+              }
+            }
+          ],
+          "kind": "module",
+          "name": "top",
+          "parameters": [],
+          "ports": [],
+          "range": {
+            "end": {
+              "character": 83,
+              "line": 1
+            },
+            "start": {
+              "character": 0,
+              "line": 1
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 10,
+              "line": 1
+            },
+            "start": {
+              "character": 7,
+              "line": 1
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "module legacy(clk, rst_n, count); parameter WIDTH=8; output reg [WIDTH-1:0] count; input clk,rst_n; endmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [],
+          "kind": "module",
+          "name": "legacy",
+          "parameters": [
+            "WIDTH"
+          ],
+          "ports": [
+            "clk",
+            "rst_n",
+            "count"
+          ],
+          "range": {
+            "end": {
+              "character": 109,
+              "line": 0
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 13,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "module names(input wire \\foo.bar , output logic y); endmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [],
+          "kind": "module",
+          "name": "names",
+          "parameters": [],
+          "ports": [
+            "\\foo.bar ",
+            "y"
+          ],
+          "range": {
+            "end": {
+              "character": 61,
+              "line": 0
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 12,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
   }
 ]

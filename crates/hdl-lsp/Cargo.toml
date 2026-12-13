@@ -1,9 +1,13 @@
 [package]
-name = "one-hdl-lsp"
+name = "hdl-lsp"
 version.workspace = true
 edition.workspace = true
 default-run = "one-hdl-lsp"
 license.workspace = true
+
+[[bin]]
+name = "one-hdl-lsp"
+path = "src/main.rs"
 
 [dependencies]
 tower-lsp = "0.20"
@@ -11,6 +15,9 @@ tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hdl-bsv = { path = "../hdl-bsv" }
+hdl-scala = { path = "../hdl-scala" }
 hdl-core = { path = "../hdl-core" }
+hdl-tcl = { path = "../hdl-tcl" }
+hdl-vhdl = { path = "../hdl-vhdl" }
 hdl-verilog = { path = "../hdl-verilog" }
 sha2 = "0.10"

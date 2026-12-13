@@ -3,5 +3,5 @@ fn main() {
         println!("bsv-lsp {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    one_hdl_lsp::serve(one_hdl_lsp::Mode::Bsv);
+    hdl_lsp::serve(hdl_lsp::Mode::Bsv);
 }

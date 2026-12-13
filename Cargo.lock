@@ -284,6 +284,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdl-lsp"
+version = "1.0.0"
+dependencies = [
+ "hdl-bsv",
+ "hdl-core",
+ "hdl-scala",
+ "hdl-tcl",
+ "hdl-verilog",
+ "hdl-vhdl",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tower-lsp",
+]
+
+[[package]]
+name = "hdl-scala"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "lsp-types",
+ "serde",
+ "tree-sitter",
+ "tree-sitter-scala",
+]
+
+[[package]]
+name = "hdl-tcl"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "lsp-types",
+ "serde",
+ "tree-sitter",
+ "tree-sitter-tcl",
+]
+
+[[package]]
 name = "hdl-verilog"
 version = "1.0.0"
 dependencies = [
@@ -292,6 +331,17 @@ dependencies = [
  "serde",
  "tree-sitter",
  "tree-sitter-systemverilog",
+]
+
+[[package]]
+name = "hdl-vhdl"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "lsp-types",
+ "serde",
+ "tree-sitter",
+ "tree-sitter-vhdl",
 ]
 
 [[package]]
@@ -479,20 +529,6 @@ name = "once_cell"
 version = "1.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
-
-[[package]]
-name = "one-hdl-lsp"
-version = "1.0.0"
-dependencies = [
- "hdl-bsv",
- "hdl-core",
- "hdl-verilog",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tower-lsp",
-]
 
 [[package]]
 name = "parking_lot"
@@ -949,10 +985,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
 
 [[package]]
+name = "tree-sitter-scala"
+version = "0.26.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1221e084be69d1a111bdfbe272395fb980d94703334ef0aafb178477a0f040a3"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "tree-sitter-systemverilog"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48b2c568cff66b5c773aa1b5b1ce1a71cb763c2a79bbd94bb2cac9db57f39741"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-tcl"
+version = "1.1.0"
+source = "git+https://github.com/tree-sitter-grammars/tree-sitter-tcl?rev=90e87ed495a04fd0bf18db4be12b7033cd7402f6#90e87ed495a04fd0bf18db4be12b7033cd7402f6"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-vhdl"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0feb025ddf87c45bb98335ef2a2493cac08ec6b74d33201d1bf75df2be08de23"
 dependencies = [
  "cc",
  "tree-sitter-language",

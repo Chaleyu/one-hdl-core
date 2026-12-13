@@ -40,13 +40,24 @@ def run(root):
         uri = (root / "rtl/子 🚀.sv").as_uri()
         assert symbols(uri) is None
         contracts = []
+        details = []
         for fixture in json.loads((ROOT / "fixtures/structure/v1.json").read_text(encoding="utf8")):
             source = fixture["source"]
             notify("textDocument/didOpen", textDocument=dict(
                 uri=uri, version=1, languageId="systemverilog", text=source))
             full = symbols(uri)
             assert full["schema"] == 1 and full["hasErrors"] == fixture.get("error", False), full
-            contracts.append(dict(source=source, result=dict(full,uri="file:///contract.sv")))
+            # Freeze the original schema-1 projection separately from optional additions.
+            previous = json.loads(json.dumps(full))
+            previous["uri"] = "file:///contract.sv"
+            for module in previous["modules"] + previous["interfaces"]:
+                ports = module.pop("portDetails")
+                params = module.pop("parameterDetails")
+                assert [d["name"] for d in ports] == module["ports"]
+                assert [d["name"] for d in params] == module["parameters"]
+                if ports or params:
+                    details.append(dict(module=module["name"], ports=ports, parameters=params))
+            contracts.append(dict(source=source, result=previous))
             if not full["hasErrors"]:
                 assert [m["name"] for m in full["modules"]] == fixture["modules"]
                 assert [i["name"] for m in full["modules"] for i in m["instances"]] == fixture["instances"]
@@ -63,9 +74,11 @@ def run(root):
             assert symbols(uri) is None
 
         golden = ROOT / "fixtures/structure/responses.json"
-        if os.environ.get("UPDATE_ONE_HDL_FIXTURES") == "1":
-            golden.write_text(json.dumps(contracts, indent=2, ensure_ascii=False)+"\n",encoding="utf8")
         assert contracts == json.loads(golden.read_text(encoding="utf8"))
+        additions = golden.with_name("details.json")
+        if os.environ.get("UPDATE_ONE_HDL_FIXTURES") == "1":
+            additions.write_text(json.dumps(details, indent=2, ensure_ascii=False)+"\n", encoding="utf8")
+        assert details == json.loads(additions.read_text(encoding="utf8"))
         leaf = (root / "rtl/leaf.sv").as_uri()
         base = graph(changed=[leaf])
         assert base["completeness"] == "complete", base["issues"]

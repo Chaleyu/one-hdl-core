@@ -1,6 +1,7 @@
-# bsv-lsp and one-hdl-lsp
+# hdl-lsp
 
-This package builds two stdio binaries. The following documentation covers the
+The `hdl-lsp` package builds the default `one-hdl-lsp` binary and the
+standalone `bsv-lsp` binary. The following documentation covers the
 BSV entry point. See [One HDL](../../README.md#protocol)
 for the unified server and Verilog/SystemVerilog features.
 
@@ -36,7 +37,7 @@ use BSC for that.
 ## Test
 
 ```sh
-cargo test --locked -p tree-sitter-bsv -p hdl-bsv -p one-hdl-lsp
+cargo test --locked -p tree-sitter-bsv -p hdl-bsv -p hdl-lsp
 cargo build --locked
 python3 tests/smoke.py
 python3 tests/hdl_smoke.py

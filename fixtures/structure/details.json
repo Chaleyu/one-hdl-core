@@ -1,0 +1,296 @@
+[
+  {
+    "module": "counter",
+    "ports": [
+      {
+        "dataType": "logic",
+        "direction": "input",
+        "name": "clk",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 53,
+            "line": 0
+          },
+          "start": {
+            "character": 38,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 53,
+            "line": 0
+          },
+          "start": {
+            "character": 50,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      },
+      {
+        "dataType": "logic",
+        "direction": "input",
+        "name": "rst_n",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 60,
+            "line": 0
+          },
+          "start": {
+            "character": 55,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 60,
+            "line": 0
+          },
+          "start": {
+            "character": 55,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      },
+      {
+        "dataType": "logic",
+        "direction": "output",
+        "name": "count",
+        "packedDimensions": [
+          "[WIDTH-1:0]"
+        ],
+        "range": {
+          "end": {
+            "character": 92,
+            "line": 0
+          },
+          "start": {
+            "character": 62,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 92,
+            "line": 0
+          },
+          "start": {
+            "character": 87,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      }
+    ],
+    "parameters": [
+      {
+        "dataType": null,
+        "defaultExpression": "8",
+        "kind": "value",
+        "name": "WIDTH",
+        "range": {
+          "end": {
+            "character": 36,
+            "line": 0
+          },
+          "start": {
+            "character": 17,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 32,
+            "line": 0
+          },
+          "start": {
+            "character": 27,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      }
+    ]
+  },
+  {
+    "module": "legacy",
+    "ports": [
+      {
+        "dataType": null,
+        "direction": "input",
+        "name": "clk",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 98,
+            "line": 0
+          },
+          "start": {
+            "character": 83,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 92,
+            "line": 0
+          },
+          "start": {
+            "character": 89,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      },
+      {
+        "dataType": null,
+        "direction": "input",
+        "name": "rst_n",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 98,
+            "line": 0
+          },
+          "start": {
+            "character": 83,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 98,
+            "line": 0
+          },
+          "start": {
+            "character": 93,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      },
+      {
+        "dataType": "reg",
+        "direction": "output",
+        "name": "count",
+        "packedDimensions": [
+          "[WIDTH-1:0]"
+        ],
+        "range": {
+          "end": {
+            "character": 81,
+            "line": 0
+          },
+          "start": {
+            "character": 53,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 81,
+            "line": 0
+          },
+          "start": {
+            "character": 76,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      }
+    ],
+    "parameters": [
+      {
+        "dataType": null,
+        "defaultExpression": "8",
+        "kind": "value",
+        "name": "WIDTH",
+        "range": {
+          "end": {
+            "character": 52,
+            "line": 0
+          },
+          "start": {
+            "character": 34,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 49,
+            "line": 0
+          },
+          "start": {
+            "character": 44,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      }
+    ]
+  },
+  {
+    "module": "names",
+    "ports": [
+      {
+        "dataType": "wire",
+        "direction": "input",
+        "name": "\\foo.bar ",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 32,
+            "line": 0
+          },
+          "start": {
+            "character": 13,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 32,
+            "line": 0
+          },
+          "start": {
+            "character": 24,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      },
+      {
+        "dataType": "logic",
+        "direction": "output",
+        "name": "y",
+        "packedDimensions": [],
+        "range": {
+          "end": {
+            "character": 49,
+            "line": 0
+          },
+          "start": {
+            "character": 35,
+            "line": 0
+          }
+        },
+        "selection": {
+          "end": {
+            "character": 49,
+            "line": 0
+          },
+          "start": {
+            "character": 48,
+            "line": 0
+          }
+        },
+        "unpackedDimensions": []
+      }
+    ],
+    "parameters": []
+  }
+]
