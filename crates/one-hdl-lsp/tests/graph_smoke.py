@@ -2,6 +2,8 @@
 import json
 import os
 import random
+import subprocess
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from smoke import Client
@@ -143,3 +145,30 @@ if __name__ == "__main__":
         (root / "rtl/leaf.sv").write_text("module leaf; endmodule")
         (root / "top.sv").write_text('`include "defs.svh"\nmodule top; import pkg::*; leaf u(); link_if bus(); endmodule')
         run(root)
+
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        top = root / "tb_top.sv"
+        files = {"defs.svh": "// definitions\n", "pkg.sv": '`include "defs.svh"\npackage p; endpackage\n',
+                 "leaf.sv": "module leaf; import p::*; endmodule\n",
+                 top.name: "module tb_top; leaf u(); endmodule\n"}
+        for name, text in files.items():
+            (root / name).write_bytes(text.encode())
+
+        def inspect(*names):
+            return json.loads(subprocess.check_output([str(Path(BIN).resolve()), "--project", *names], cwd=root))
+
+        view = inspect("defs.svh", "pkg.sv", "leaf.sv")
+        assert view["sourceDigests"] == {k:hashlib.sha256(v.encode()).hexdigest() for k,v in files.items()}
+        assert not view["testImpact"]["broaden"], view
+        assert sorted(len(m["path"]) for m in view["testImpact"]["matches"]) == [2,3,4]
+        [ref] = view["referenceCandidates"]
+        assert ref["name"] == "leaf" and ref["state"] == "resolved"
+        assert ref["uri"] == top.as_uri() and ref["targets"][0]["uri"] == (root/"leaf.sv").as_uri()
+        top.write_text("module tb_top; leaf u(); initial run_test(); endmodule")
+        assert "dynamic-uvm" in inspect("leaf.sv")["testImpact"]["reasons"]
+        (root/"alt.sv").write_text("module leaf; endmodule")
+        conflict = inspect("leaf.sv")
+        assert conflict["referenceCandidates"][0]["state"] == "ambiguous"
+        assert "partial-graph" in conflict["testImpact"]["reasons"]
+        print("content digests, scoped reference candidates and test witnesses: ok")

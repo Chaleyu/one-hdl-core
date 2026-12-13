@@ -112,6 +112,63 @@ fn closure<T: Ord + Clone>(
     result
 }
 
+fn bench(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("testbench")
+        || name.starts_with("tb_")
+        || name.starts_with("test_")
+        || name.ends_with("_tb")
+        || name.ends_with("_test")
+}
+
+// One shortest witness per (changed file, test file). Bound serialized paths and
+// traversal work on highly connected projects. Never interpret clipping as coverage.
+fn test_impact(
+    reverse: &BTreeMap<Url, BTreeSet<Url>>,
+    changes: &[Url],
+    tests: &BTreeMap<Url, Vec<String>>,
+    mut reasons: BTreeSet<&str>,
+) -> Value {
+    let mut matches = vec![];
+    let mut budget = 100_000usize;
+    let mut remaining = 8192usize;
+    'changes: for seed in changes.iter().collect::<BTreeSet<_>>() {
+        let mut parents = BTreeMap::from([(seed, None)]);
+        let mut queue = VecDeque::from([seed]);
+        while let Some(uri) = queue.pop_front() {
+            if let Some(names) = tests.get(uri) {
+                for name in names {
+                    let mut path = vec![uri];
+                    let mut node = uri;
+                    while let Some(parent) = parents[node] {
+                        path.push(parent);
+                        node = parent;
+                    }
+                    if path.len() > remaining {
+                        reasons.insert("impact-limit");
+                        break 'changes;
+                    }
+                    remaining -= path.len();
+                    path.reverse();
+                    matches.push(json!({"test":name,"uri":uri,"path":path}));
+                }
+            }
+            for next in reverse.get(uri).into_iter().flatten() {
+                if budget == 0 {
+                    reasons.insert("impact-limit");
+                    break 'changes;
+                }
+                budget -= 1;
+                if let std::collections::btree_map::Entry::Vacant(entry) = parents.entry(next) {
+                    entry.insert(Some(uri));
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    json!({"matches":matches,"broaden":!reasons.is_empty(),"reasons":reasons})
+}
+
 // Keep candidate lists across reports. Rebind only invalidated names and their
 // callers. Fold the lightweight per-file facts afresh for each serialized report.
 #[derive(Default)]
@@ -155,6 +212,9 @@ pub fn report(
 ) -> Value {
     let mut issues = input.issues.clone();
     let mut paths = BTreeMap::new();
+    let mut tests = BTreeMap::<Url, Vec<String>>::new();
+    let mut reasons = BTreeSet::new();
+    let mut hashes = BTreeMap::new();
     let mut packages: BTreeMap<String, Vec<Location>> = BTreeMap::new();
     let mut declarations = vec![];
     let mut open = BTreeMap::new();
@@ -183,6 +243,35 @@ pub fn report(
             issues.push(format!("Unindexed {}", unit.path));
             continue;
         };
+        let test_file = path.file_stem().and_then(|s| s.to_str()).is_some_and(bench)
+            || unit.path.split('/').any(|part| {
+                matches!(
+                    part.to_ascii_lowercase().as_str(),
+                    "tb" | "testbench" | "testbenches"
+                )
+            });
+        if let Some(sha) = disk.get(&uri) {
+            hashes.insert(unit.path.clone(), sha);
+        }
+        let text = doc.source().text();
+        if [
+            "uvm_",
+            "run_test",
+            "type_id::",
+            "set_type_override",
+            "set_inst_override",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
+        {
+            reasons.insert("dynamic-uvm");
+        }
+        if ["`ifdef", "`ifndef", "`elsif", "`define"]
+            .iter()
+            .any(|word| text.contains(word))
+        {
+            reasons.insert("preprocessor");
+        }
         paths.insert(path, uri.clone());
         hash.update(disk.get(&uri).map(String::as_str).unwrap_or("missing"));
         if doc.version() != 0 {
@@ -199,6 +288,13 @@ pub fn report(
             declarations.push(json!({"uri":uri,"kind":"package","name":name,"selection":range,"library":unit.library}));
         }
         for m in &doc.analysis.modules {
+            if m.kind == "module"
+                && (test_file
+                    || bench(&m.name)
+                    || (input.target == "simulation" && input.top.as_ref() == Some(&m.name)))
+            {
+                tests.entry(uri.clone()).or_default().push(m.name.clone());
+            }
             symbols
                 .entry(m.name.clone())
                 .or_default()
@@ -317,6 +413,23 @@ pub fn report(
         }
     }
     // Include previous callers when a changed file was deleted or renamed.
+    if !issues.is_empty() {
+        reasons.insert("partial-graph");
+    }
+    if changed.iter().any(|uri| !members.contains(uri)) {
+        reasons.insert("unindexed-change");
+    }
+    let impact = test_impact(&reverse, &changed, &tests, reasons);
+    // Candidates refer to source tokens, never to an edit or a compiler authorization.
+    let references = edges
+        .iter()
+        .filter(|e| e.kind == "instance")
+        .map(|e| {
+            json!({
+                "uri":e.source,"name":e.name,"range":e.range,"state":e.state,"targets":e.candidates
+            })
+        })
+        .collect::<Vec<_>>();
     let mut affected = closure(&cache.reverse, changed.iter().cloned());
     affected.extend(closure(&reverse, changed));
     affected.retain(|uri| members.contains(uri));
@@ -325,5 +438,6 @@ pub fn report(
         "target":input.target,"top":input.top,"sources":input.sources,"includeDirs":input.include_dirs,
         "defines":input.defines,"openVersions":open,"inputDigest":format!("{:x}",hash.finalize()),
         "completeness":if issues.is_empty(){"complete"}else{"partial"},"issues":issues,
+        "sourceDigests":hashes,"referenceCandidates":references,"testImpact":impact,
         "declarations":declarations,"edges":edges,"cyclic":cyclic,"affected":affected})
 }

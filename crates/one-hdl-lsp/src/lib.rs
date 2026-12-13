@@ -4,6 +4,46 @@ mod project;
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({"OneHDLStructure":1,"OneHDLProject":1})
 }
+/// Read the same disk snapshot as a standard client, without launching tools.
+pub fn inspect(
+    root: &std::path::Path,
+    changed: &[std::path::PathBuf],
+) -> std::io::Result<serde_json::Value> {
+    use std::io::Error;
+    let root = root.canonicalize()?;
+    let uri = Url::from_directory_path(&root).map_err(|_| Error::other("Invalid project root"))?;
+    let mut project = Project::new(&InitializeParams {
+        workspace_folders: Some(vec![WorkspaceFolder {
+            name: "project".into(),
+            uri,
+        }]),
+        ..Default::default()
+    });
+    let mut changes = vec![];
+    for file in changed {
+        let path = root.join(file).canonicalize()?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err(Error::other("Change outside project or not a file"));
+        }
+        changes.push(Url::from_file_path(path).map_err(|_| Error::other("Invalid change path"))?);
+    }
+    let mut index = Workspace::<Verilog>::default();
+    let (next, _) = project.scan(&Default::default());
+    project.apply(next, &mut index);
+    let input = project
+        .inputs
+        .get(&root)
+        .ok_or_else(|| Error::other("Unsupported project root"))?;
+    Ok(graph::report(
+        &root,
+        input,
+        &index,
+        changes,
+        &project.digests(),
+        &mut Default::default(),
+    ))
+}
+
 mod sv;
 use bsv::Bsv;
 use hdl_core::{Document, Workspace};

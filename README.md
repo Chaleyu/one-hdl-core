@@ -57,3 +57,25 @@ The initial Rust server, HDL libraries and independent Bluespec grammar were ext
 The response carries ordered sources, disk input SHA-256, open versions, declarations, typed edges with candidate locations, cycle detection, transitive affected files, completeness and issues. File origin and editor revisions are excluded from the digest. The disk digest must be paired with open versions for live results. A report describes source structure only. It cannot establish compiler semantics or authorize edits. Include edges point to indexed sources. Missing headers, unresolved vendor primitives, unrecognized options, scan limits, syntax errors and ambiguous candidates produce partial reports.
 
 The server reuses unchanged documents, reverse caller lists and candidate bindings. It rebuilds the serialized view and checks cycles on each explicit report. A changed list, library, macro, compilation target or source order invalidates cached bindings. Run `python3 crates/one-hdl-lsp/tests/performance.py` with `ONE_HDL_LSP` pointing to the release executable for the 500-file timing and 5,000-file truncation probes.
+
+## Evidence and test impact in 0.9.3
+
+Run `one-hdl-lsp --project rtl/leaf.sv` from the project root for a JSON report
+on saved files. Pass multiple changed paths to get separate witnesses. This
+uses the same discovery and bounds as the LSP, without launching a compiler
+or simulator. Use `files.f` to define source order and include paths.
+
+`OneHDL/project` v1 adds three optional fields. `sourceDigests` maps root-relative
+paths to SHA-256 of indexed disk content. Pair it with `openVersions` and the
+ordered input descriptor when comparing a compiler run. `referenceCandidates`
+lists each instance type token and its candidate declaration locations.
+These are read-only, including when exactly one target exists.
+
+`testImpact.matches` includes a file path from each changed source to each
+reachable testbench. Detection uses naming, directory and explicit simulation
+top hints. Paths are conservative at file granularity. A partial graph, unknown
+change, conditional preprocessing, dynamic UVM or exhausted traversal budget
+sets `broaden` and supplies reasons. An empty match list never proves coverage.
+
+Platform builds probe the executable, record its capabilities and hash the
+notice file alongside the executable in `manifest.json`.

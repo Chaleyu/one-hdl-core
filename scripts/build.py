@@ -50,6 +50,12 @@ def main(output):
     (output / "LICENSES.txt").write_text("\n\n".join(notices), encoding="utf-8")
     metadata = {"version": version, "host": host, "file": filename,
                 "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+    capabilities = json.loads(run(str(binary), "--capabilities"))
+    if capabilities.get("version") != version or any(capabilities.get("experimental", {}).get(k) != 1
+          for k in ("OneHDLProject", "OneHDLStructure")):
+        raise RuntimeError("Core protocol probe failed")
+    metadata.update(licenseSha256=hashlib.sha256((output / "LICENSES.txt").read_bytes()).hexdigest(),
+                    capabilities=capabilities)
     (output / "manifest.json").write_text(json.dumps(metadata, indent=2)+"\n", encoding="utf-8")
     print(metadata)
 

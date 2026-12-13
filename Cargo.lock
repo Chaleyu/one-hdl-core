@@ -267,7 +267,7 @@ checksum = "5419bdc4f6a9207fbeba6d11b604d481addf78ecd10c11ad51e76c2f6482748d"
 
 [[package]]
 name = "hdl-core"
-version = "0.8.2"
+version = "0.9.3"
 dependencies = [
  "lsp-types",
  "tree-sitter",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "hdl-verilog"
-version = "0.8.2"
+version = "0.9.3"
 dependencies = [
  "hdl-core",
  "lsp-types",
@@ -472,7 +472,7 @@ checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
 
 [[package]]
 name = "one-hdl-lsp"
-version = "0.8.2"
+version = "0.9.3"
 dependencies = [
  "hdl-core",
  "hdl-verilog",
