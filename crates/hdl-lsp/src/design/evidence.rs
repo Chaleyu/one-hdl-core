@@ -37,6 +37,7 @@ pub struct Evidence {
     snapshot_digest: String,
     open_versions: BTreeMap<Url, i32>,
     project: ProjectInput,
+    analysis_issues: Vec<String>,
     source_uris: Vec<Url>,
     single_unit: bool,
     version: Option<String>,
@@ -278,6 +279,7 @@ impl Comparison {
                 json!(ids),
                 json!(true),
                 match ids.len() {
+                    0 if self.limitations.contains_key("analysisIssues") => None,
                     0 => Some(false),
                     1 => Some(true),
                     _ => None,
@@ -342,6 +344,24 @@ impl Report {
                 text: self.files[id].clone(),
             });
         }
+        // Keep configuration errors blocking. Parser recovery belongs to the
+        // affected source, and must not suppress independent compiler results.
+        let mut analysis_issues = vec![];
+        project.issues = project
+            .issues
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, msg)| {
+                if let Some(&source) = self.source_issues.get(&i) {
+                    if files.contains_key(self.input.sources[source].path.as_str()) {
+                        analysis_issues.push(msg);
+                    }
+                    None
+                } else {
+                    Some(msg)
+                }
+            })
+            .collect();
         let libraries: BTreeSet<_> = project
             .sources
             .iter()
@@ -378,6 +398,12 @@ impl Report {
         let status = if compiler.status != Status::Success || capture.error.is_some() {
             "blocked"
         } else {
+            if !analysis_issues.is_empty() {
+                comparison
+                    .limitations
+                    .insert("analysisIssues", analysis_issues.len());
+                comparison.skipped += analysis_issues.len();
+            }
             if let Some(facts) = &capture.slang {
                 let positions = Positions(files);
                 comparison.instances(self, facts, &positions);
@@ -403,6 +429,7 @@ impl Report {
             snapshot_digest: self.snapshot_digest.clone(),
             open_versions: self.open_versions.clone(),
             project,
+            analysis_issues,
             source_uris: self.source_uris.clone(),
             single_unit,
             compiler,

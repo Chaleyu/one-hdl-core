@@ -349,7 +349,9 @@ project, sources or open versions during the run invalidate the result.
 
 Schema 1 includes the compiler `version`, effective `project`, ordered
 `compiler.inputs` with SHA-256 hashes, native status and deduplicated
-diagnostics, plus Slang's observed `dependencies`. Slang exports a detailed
+diagnostics, plus Slang's observed `dependencies`. Native parser recovery
+is recorded under `analysisIssues` for the affected language and leaves
+other compiler runs available. Slang exports a detailed
 source-annotated AST (16 MiB limit) and dependency manifest (1 MiB limit)
 in the temporary build directory. Unknown dependencies block import.
 The [Rust importer](crates/hdl-tools/src/evidence/slang.rs) resolves

@@ -138,14 +138,21 @@ impl Capture {
             Tool::Ghdl => {
                 let mut listing = initial_report(Tool::Ghdl, &[]);
                 for lib in &self.libraries {
-                    let args =
-                        ["--dir", "--std=08", "--workdir=./.one-hdl", lib].map(PathBuf::from);
+                    let args = [
+                        "--dir",
+                        "--std=08",
+                        "--workdir=./.one-hdl",
+                        "-P./.one-hdl",
+                        &format!("--work={lib}"),
+                        lib,
+                    ]
+                    .map(PathBuf::from);
                     let limit = TIMEOUT
                         .checked_sub(start.elapsed())
                         .ok_or_else(|| invalid("GHDL catalog timeout"))?;
                     let from = listing.stdout.len();
                     runner::execute(&mut listing, program, dir, &args, limit).await?;
-                    if listing.status != Status::Success {
+                    if listing.status != Status::Success || listing.stderr.contains("error:") {
                         return Err(invalid("GHDL catalog unavailable"));
                     }
                     for line in listing.stdout[from..].lines() {

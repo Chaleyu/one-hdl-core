@@ -143,6 +143,34 @@ def portable(base):
     package_checks(env)
 
 
+def mixed(base):
+    root = base/"mixed"
+    root.mkdir()
+    for name, text in {
+        "files.f": "-top top\n-work work top.sv\n-work alt leaf.sv\n",
+        "leaf.sv": "module leaf(input logic [3:0] d); endmodule\n",
+        "top.sv": "module top; logic [3:0] sig; leaf u(.d(sig)); leaf v(.d(sig)); endmodule\n",
+        "vhdl.f": "-work util\npkg.vhd\n-work work\na.vhd\n",
+        "pkg.vhd": "package pkg is constant N: integer := 8; end;\n",
+        "a.vhd": "library util; use util.pkg.all;\nentity a is end;\n"
+                 "architecture rtl of a is constant k: integer := N + 1; begin end;\n",
+        "bsv.f": "-D WIDTH=8\nTop.bsv\nTypes.bsv\n",
+        "Top.bsv": "package Top;\nimport Types::*;\nfunction Word f(); return 1; endfunction\nendpackage\n",
+        "Types.bsv": "package Types; typedef Bit#(`WIDTH) Word; endpackage\n",
+    }.items():
+        (root/name).write_bytes(text.encode())
+    sv = cli(root, None, "--compiler-evidence", "slang")
+    assert {row["key"] for row in sv["checks"] if row["kind"] == "instance"} == {"top", "top.u", "top.v"}
+    vhdl = cli(root, None, "--compiler-evidence", "ghdl")
+    assert vhdl["matched"] == 3 and any(row["key"][:3] == ["util", "package", "pkg"]
+                                       for row in vhdl["checks"])
+    # A typedef unsupported by the native grammar must not suppress the compiler.
+    incomplete = bool(cli(root, None, "--design")["issues"])
+    bsv = cli(root, None, "--compiler-evidence", "bsc", code=2 if incomplete else 0)
+    assert bsv["matched"] == 2 and bool(bsv["analysisIssues"]) == incomplete
+    assert sv["snapshotDigest"] == vhdl["snapshotDigest"] == bsv["snapshotDigest"]
+
+
 def native(base):
     root = base/"real"
     shutil.copytree(ROOT/"fixtures/semantics", root)
@@ -168,4 +196,5 @@ if __name__ == "__main__":
         portable(base)
         if os.getenv("ONE_HDL_TEST_COMPILERS") == "1":
             native(base)
+            mixed(base)
     print("Compiler evidence, scoped comparisons, versioning and stale results passed")

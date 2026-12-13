@@ -39,6 +39,8 @@ pub(super) struct Query {
 pub struct Report {
     #[serde(skip)]
     files: Vec<String>,
+    #[serde(skip)]
+    source_issues: BTreeMap<usize, usize>,
     root_uri: Url,
     xpr: Option<String>,
     #[serde(flatten)]
@@ -232,9 +234,11 @@ fn build(
     };
     let mut shared = hdl_preprocessor::Context::new(&input.defines);
     let mut expanded = 0usize;
+    let mut source_issues = BTreeMap::new();
     for (id, text) in files.iter().enumerate() {
         let path = &paths[id];
         let library = input.sources[id].library_name();
+        let first_issue = input.issues.len();
         match Family::source(path) {
             Some(Family::Verilog) => {
                 let mut local;
@@ -308,6 +312,7 @@ fn build(
             }
             None => return Err(invalid("Unknown source language")),
         }
+        source_issues.extend((first_issue..input.issues.len()).map(|i| (i, id)));
         if graph.nodes.len() + graph.edges.len() > 100_000 {
             return Err(invalid("Design graph too large"));
         }
@@ -329,6 +334,7 @@ fn build(
         && graph.edges.iter().all(|e| e.state == "resolved");
     Ok(Report {
         files,
+        source_issues,
         root_uri: uri(editor)?,
         xpr: xpr.map(|p| graph::relative(root, &p)),
         interfaces,
