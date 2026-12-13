@@ -1,0 +1,329 @@
+//! Data-only project contract. A report never authorizes edits or executes list options.
+use hdl_core::Workspace;
+use hdl_verilog::Verilog;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::{Path, PathBuf},
+};
+use tower_lsp::lsp_types::{Location, Range, Url};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Query {
+    pub root_uri: Url,
+    pub input: Option<Input>,
+    #[serde(default)]
+    pub changed: Vec<Url>,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Input {
+    pub schema: u32,
+    pub revision: u64,
+    pub target: String,
+    pub top: Option<String>,
+    pub sources: Vec<Unit>,
+    #[serde(default)]
+    pub defines: Vec<String>,
+    #[serde(default)]
+    pub include_dirs: Vec<String>,
+    #[serde(default)]
+    pub issues: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Unit {
+    pub path: String,
+    pub language: String,
+    pub origin: String,
+    #[serde(default)]
+    pub library: String,
+}
+
+pub fn relative(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Edge {
+    source: Url,
+    kind: &'static str,
+    name: String,
+    owner: Option<String>,
+    range: Range,
+    candidates: Vec<Location>,
+    state: &'static str,
+}
+
+fn include(
+    root: &Path,
+    paths: &BTreeMap<PathBuf, Url>,
+    dirs: &[String],
+    from: &Path,
+    name: &str,
+) -> Vec<Location> {
+    let Some(parent) = from.parent() else {
+        return vec![];
+    };
+    let mut seen = BTreeSet::new();
+    std::iter::once(parent.to_owned())
+        .chain(dirs.iter().map(|d| root.join(d)))
+        .filter_map(|dir| {
+            let mut path = dir;
+            for c in Path::new(name).components() {
+                match c {
+                    std::path::Component::Normal(x) => path.push(x),
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir if path != root => {
+                        path.pop();
+                    }
+                    _ => return None,
+                }
+            }
+            let uri = paths.get(&path)?;
+            seen.insert(uri)
+                .then(|| Location::new(uri.clone(), Range::default()))
+        })
+        .collect()
+}
+
+// Iterative traversal also handles large cyclic designs without consuming the call stack.
+fn closure<T: Ord + Clone>(
+    links: &BTreeMap<T, BTreeSet<T>>,
+    seeds: impl IntoIterator<Item = T>,
+) -> BTreeSet<T> {
+    let mut pending = VecDeque::from_iter(seeds);
+    let mut result = BTreeSet::new();
+    while let Some(id) = pending.pop_front() {
+        if result.insert(id.clone()) {
+            if let Some(next) = links.get(&id) {
+                pending.extend(next.iter().cloned());
+            }
+        }
+    }
+    result
+}
+
+// Keep candidate lists across reports. Rebind only invalidated names and their
+// callers. Fold the lightweight per-file facts afresh for each serialized report.
+#[derive(Default)]
+pub struct Cache {
+    configuration: Vec<u8>,
+    symbols: BTreeMap<String, Vec<Location>>,
+    bindings: BTreeMap<(Url, String), Vec<Location>>,
+    reverse: BTreeMap<Url, BTreeSet<Url>>,
+}
+
+impl Cache {
+    fn invalidate(
+        &mut self,
+        configuration: Vec<u8>,
+        symbols: BTreeMap<String, Vec<Location>>,
+        index: &Workspace<Verilog>,
+    ) {
+        if self.configuration != configuration {
+            self.bindings.clear();
+            self.configuration = configuration;
+        } else {
+            self.bindings.retain(|(uri, name), _| {
+                self.symbols.get(name) == symbols.get(name)
+                    && index
+                        .callers
+                        .get(name)
+                        .is_some_and(|files| files.contains(uri))
+            });
+        }
+        self.symbols = symbols;
+    }
+}
+
+pub fn report(
+    root: &Path,
+    input: &Input,
+    index: &Workspace<Verilog>,
+    changed: Vec<Url>,
+    disk: &BTreeMap<Url, String>,
+    cache: &mut Cache,
+) -> Value {
+    let mut issues = input.issues.clone();
+    let mut paths = BTreeMap::new();
+    let mut packages: BTreeMap<String, Vec<Location>> = BTreeMap::new();
+    let mut declarations = vec![];
+    let mut open = BTreeMap::new();
+    let mut hash = Sha256::new();
+    let units: Vec<_> = input
+        .sources
+        .iter()
+        .map(|s| (&s.path, &s.language, &s.library))
+        .collect();
+    let config = serde_json::to_vec(&(
+        &input.target,
+        &input.top,
+        units,
+        &input.include_dirs,
+        &input.defines,
+    ))
+    .unwrap();
+    hash.update(&config);
+    let mut symbols = BTreeMap::<String, Vec<Location>>::new();
+    for unit in &input.sources {
+        let path = root.join(&unit.path);
+        let Ok(uri) = Url::from_file_path(&path) else {
+            continue;
+        };
+        let Some(doc) = index.docs.get(&uri) else {
+            issues.push(format!("Unindexed {}", unit.path));
+            continue;
+        };
+        paths.insert(path, uri.clone());
+        hash.update(disk.get(&uri).map(String::as_str).unwrap_or("missing"));
+        if doc.version() != 0 {
+            open.insert(uri.clone(), doc.version());
+        }
+        if doc.source().has_errors() {
+            issues.push(format!("Syntax errors in {}", unit.path));
+        }
+        for (name, range) in &doc.analysis.packages {
+            packages
+                .entry(name.clone())
+                .or_default()
+                .push(Location::new(uri.clone(), *range));
+            declarations.push(json!({"uri":uri,"kind":"package","name":name,"selection":range,"library":unit.library}));
+        }
+        for m in &doc.analysis.modules {
+            symbols
+                .entry(m.name.clone())
+                .or_default()
+                .push(Location::new(uri.clone(), m.selection));
+            declarations.push(json!({"uri":uri,"kind":m.kind,"name":m.name,"selection":m.selection,"library":unit.library,"ports":m.ports,"parameters":m.parameters}));
+        }
+    }
+    cache.invalidate(config, symbols, index);
+    let mut reverse: BTreeMap<Url, BTreeSet<Url>> = BTreeMap::new();
+    let mut edges = vec![];
+    let mut routes = BTreeMap::<String, BTreeSet<String>>::new();
+    let members = paths.values().cloned().collect::<BTreeSet<_>>();
+    for (path, uri) in &paths {
+        let doc = &index.docs[uri];
+        let mut add = |kind,
+                       name: &str,
+                       owner: Option<String>,
+                       range: Range,
+                       mut candidates: Vec<Location>| {
+            candidates.retain(|item| members.contains(&item.uri));
+            let state = match candidates.len() {
+                0 => "unresolved",
+                1 => "resolved",
+                _ => "ambiguous",
+            };
+            if state != "resolved" {
+                issues.push(format!("{state} {kind} {name} in {}", relative(root, path)));
+            }
+            for to in &candidates {
+                reverse
+                    .entry(to.uri.clone())
+                    .or_default()
+                    .insert(uri.clone());
+                if candidates.len() == 1 {
+                    let (from, key) = match &owner {
+                        Some(module) => {
+                            (format!("m:{uri}#{module}"), format!("m:{}#{name}", to.uri))
+                        }
+                        None => (format!("f:{uri}"), format!("f:{}", to.uri)),
+                    };
+                    if kind != "import" || uri != &to.uri {
+                        routes.entry(from).or_default().insert(key);
+                    }
+                }
+            }
+            edges.push(Edge {
+                source: uri.clone(),
+                kind,
+                name: name.into(),
+                owner,
+                range,
+                candidates,
+                state,
+            });
+        };
+        for m in &doc.analysis.modules {
+            for i in &m.instances {
+                add(
+                    "instance",
+                    &i.target,
+                    Some(m.name.clone()),
+                    i.target_range,
+                    cache
+                        .bindings
+                        .entry((uri.clone(), i.target.clone()))
+                        .or_insert_with(|| index.candidates(uri, &i.target))
+                        .clone(),
+                );
+            }
+        }
+        for (kind, name, range) in &doc.analysis.dependencies {
+            let candidates = if *kind == "import" {
+                packages.get(name).cloned().unwrap_or_default()
+            } else {
+                include(root, &paths, &input.include_dirs, path, name)
+            };
+            add(kind, name, None, *range, candidates);
+        }
+    }
+    // Remove leaves until only cycles and their predecessors remain.
+    let mut counts = BTreeMap::new();
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (key, next) in &routes {
+        counts.entry(key.as_str()).or_insert(next.len());
+        for n in next {
+            parents.entry(n).or_default().push(key);
+        }
+    }
+    let mut leaves = parents
+        .keys()
+        .copied()
+        .filter(|k| !counts.contains_key(k))
+        .collect::<Vec<_>>();
+    while let Some(leaf) = leaves.pop() {
+        for parent in parents.get(leaf).into_iter().flatten() {
+            if let Some(count) = counts.get_mut(parent) {
+                *count -= 1;
+                if *count == 0 {
+                    leaves.push(parent);
+                }
+            }
+        }
+    }
+    let cyclic = counts.values().any(|n| *n > 0);
+    if cyclic {
+        issues.push("Dependency cycle".into());
+    }
+    if let Some(top) = &input.top {
+        if declarations
+            .iter()
+            .filter(|d| d["kind"] == "module" && d["name"] == *top)
+            .count()
+            != 1
+        {
+            issues.push(format!("Top is missing or ambiguous: {top}"));
+        }
+    }
+    // Include previous callers when a changed file was deleted or renamed.
+    let mut affected = closure(&cache.reverse, changed.iter().cloned());
+    affected.extend(closure(&reverse, changed));
+    affected.retain(|uri| members.contains(uri));
+    cache.reverse = reverse;
+    json!({"schema":1,"revision":input.revision,"rootUri":Url::from_file_path(root).unwrap(),
+        "target":input.target,"top":input.top,"sources":input.sources,"includeDirs":input.include_dirs,
+        "defines":input.defines,"openVersions":open,"inputDigest":format!("{:x}",hash.finalize()),
+        "completeness":if issues.is_empty(){"complete"}else{"partial"},"issues":issues,
+        "declarations":declarations,"edges":edges,"cyclic":cyclic,"affected":affected})
+}

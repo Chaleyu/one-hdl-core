@@ -9,6 +9,9 @@ use tree_sitter::{Node, Parser, Point, Tree};
 pub trait Analysis: Default {
     const DIALECT: &'static str;
     const SOURCE: &'static str;
+    fn targets(&self) -> Vec<&str> {
+        Vec::new()
+    }
     fn language() -> tree_sitter::Language;
     fn visit(&mut self, source: &Source, node: Node<'_>, symbols: &mut Vec<DocumentSymbol>);
 }
@@ -20,17 +23,30 @@ thread_local! {
 #[derive(Default)]
 pub struct Workspace<A> {
     roots: Vec<Url>,
+    pub callers: BTreeMap<String, std::collections::BTreeSet<Url>>,
+    pub libraries: HashMap<Url, String>,
+    pub membership: HashMap<Url, std::collections::BTreeSet<Url>>,
     pub docs: HashMap<Url, Arc<Document<A>>>,
     pub names: BTreeMap<String, BTreeMap<Url, Range>>,
 }
 
-impl<A> Workspace<A> {
+impl<A: Analysis> Workspace<A> {
+    pub fn snapshot(&self) -> Self {
+        Self {
+            roots: self.roots.clone(),
+            membership: self.membership.clone(),
+            docs: self.docs.clone(),
+            names: self.names.clone(),
+            callers: self.callers.clone(),
+            libraries: self.libraries.clone(),
+        }
+    }
     pub fn set_roots(&mut self, mut roots: Vec<Url>) {
         roots.sort_by_key(|u| std::cmp::Reverse(u.path().len()));
         self.roots = roots;
     }
 
-    fn owner(&self, uri: &Url) -> Option<&Url> {
+    pub fn owner(&self, uri: &Url) -> Option<&Url> {
         self.roots.iter().find(|root| {
             root.scheme() == uri.scheme()
                 && root.host_str() == uri.host_str()
@@ -45,6 +61,14 @@ impl<A> Workspace<A> {
 
     pub fn remove(&mut self, uri: &Url) {
         if let Some(old) = self.docs.remove(uri) {
+            for name in old.analysis.targets() {
+                if let Some(files) = self.callers.get_mut(name) {
+                    files.remove(uri);
+                    if files.is_empty() {
+                        self.callers.remove(name);
+                    }
+                }
+            }
             for symbol in &old.symbols {
                 if let Some(files) = self.names.get_mut(&symbol.name) {
                     files.remove(uri);
@@ -62,6 +86,12 @@ impl<A> Workspace<A> {
 
     pub fn insert_shared(&mut self, uri: Url, doc: Arc<Document<A>>) {
         self.remove(&uri);
+        for name in doc.analysis.targets() {
+            self.callers
+                .entry(name.to_owned())
+                .or_default()
+                .insert(uri.clone());
+        }
         for s in &doc.symbols {
             self.names
                 .entry(s.name.clone())
@@ -72,33 +102,48 @@ impl<A> Workspace<A> {
         self.docs.insert(uri, doc);
     }
 
-    pub fn definition(&self, uri: &Url, name: &str) -> Option<Location> {
-        let files = self.names.get(name)?;
-        // Scope every lookup, including completion, references and call hierarchy.
-        // Never pick the lexicographically first definition in another worktree.
+    pub fn candidates(&self, uri: &Url, name: &str) -> Vec<Location> {
+        let Some(files) = self.names.get(name) else {
+            return vec![];
+        };
         let owner = self.owner(uri);
-        let local = files.contains_key(uri);
-        let mut candidates = files.iter().filter(|(url, _)| {
-            if local {
-                *url == uri
-            } else {
-                self.owner(url) == owner
+        let mut candidates = vec![];
+        for url in files.keys() {
+            if uri != url
+                && owner
+                    .and_then(|r| self.membership.get(r))
+                    .is_some_and(|set| !set.contains(url) || !set.contains(uri))
+            {
+                continue;
             }
-        });
-        let (url, range) = candidates.next()?;
-        if candidates.next().is_some()
-            || self
-                .docs
-                .get(url)?
-                .symbols
-                .iter()
-                .filter(|symbol| symbol.name == name)
-                .count()
-                != 1
-        {
-            return None;
+            if url != uri
+                && (files.contains_key(uri)
+                    || self.owner(url) != owner
+                    || (owner.is_none() && !self.roots.is_empty()))
+            {
+                continue;
+            }
+            for symbol in self.docs[url].symbols.iter().filter(|s| s.name == name) {
+                candidates.push(Location::new(url.clone(), symbol.selection_range));
+            }
         }
-        Some(Location::new(url.clone(), *range))
+        if let Some(lib) = self.libraries.get(uri) {
+            if candidates
+                .iter()
+                .any(|c| self.libraries.get(&c.uri) == Some(lib))
+            {
+                candidates.retain(|c| self.libraries.get(&c.uri) == Some(lib));
+            }
+        }
+        candidates
+    }
+    pub fn definition(&self, uri: &Url, name: &str) -> Option<Location> {
+        let mut c = self.candidates(uri, name);
+        if c.len() == 1 {
+            c.pop()
+        } else {
+            None
+        }
     }
 }
 

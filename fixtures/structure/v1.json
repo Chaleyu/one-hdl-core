@@ -1,0 +1,7 @@
+[
+  {"source":"module top;\r\n /*中文 🚀*/ leaf a(), b();\r\nendmodule","modules":["top"],"instances":["a","b"]},
+  {"source":"module top; for(genvar j=0;j<2;j++) begin:g leaf a(); end endmodule","modules":["top"],"instances":["a"]},
+  {"source":"module empty(); endmodule","modules":["empty"],"instances":[]},
+  {"source":"","modules":[],"instances":[]},
+  {"source":"module broken(","error":true}
+]

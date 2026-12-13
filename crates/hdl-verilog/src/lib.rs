@@ -6,11 +6,14 @@ use tree_sitter::Node;
 #[derive(Default)]
 pub struct Verilog {
     pub modules: Vec<Module>,
+    pub packages: Vec<(String, Range)>,
+    pub dependencies: Vec<(&'static str, String, Range)>,
 }
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Module {
+    pub kind: &'static str,
     pub name: String,
     pub selection: Range,
     pub range: Range,
@@ -84,16 +87,47 @@ fn identifier(src: &Source, n: Node<'_>) -> Option<String> {
 impl Analysis for Verilog {
     const SOURCE: &'static str = "one-hdl-lsp";
     const DIALECT: &'static str = "Verilog/SystemVerilog";
+    fn targets(&self) -> Vec<&str> {
+        self.modules
+            .iter()
+            .flat_map(|m| m.instances.iter().map(|i| i.target.as_str()))
+            .collect()
+    }
     fn language() -> tree_sitter::Language {
         tree_sitter_systemverilog::LANGUAGE.into()
     }
 
     fn visit(&mut self, src: &Source, n: Node<'_>, symbols: &mut Vec<DocumentSymbol>) {
         match n.kind() {
-            "module_declaration" => {
-                let Some(header) =
+            "package_declaration" => {
+                if let Some(id) = n.child_by_field_name("name") {
+                    self.packages.push((src.slice(id).into(), src.range(id)));
+                }
+            }
+            "package_scope" | "package_import_item" => {
+                if let Some(id) = n.named_child(0).filter(|id| identifier(src, *id).is_some()) {
+                    self.dependencies
+                        .push(("import", src.slice(id).into(), src.range(id)));
+                }
+            }
+            "include_compiler_directive" => {
+                if let Some(arg) = n.named_child(0) {
+                    self.dependencies.push((
+                        "include",
+                        src.slice(arg).trim_matches(['"', '<', '>']).into(),
+                        src.range(arg),
+                    ));
+                }
+            }
+            "module_declaration" | "interface_declaration" => {
+                let interface = n.kind() == "interface_declaration";
+                let header = if interface {
+                    child(n, "interface_ansi_header")
+                        .or_else(|| child(n, "interface_nonansi_header"))
+                } else {
                     child(n, "module_ansi_header").or_else(|| child(n, "module_nonansi_header"))
-                else {
+                };
+                let Some(header) = header else {
                     return;
                 };
                 let Some(name) = header
@@ -102,8 +136,17 @@ impl Analysis for Verilog {
                 else {
                     return;
                 };
-                symbols.push(src.symbol(n, name, SymbolKind::MODULE));
+                symbols.push(src.symbol(
+                    n,
+                    name,
+                    if interface {
+                        SymbolKind::INTERFACE
+                    } else {
+                        SymbolKind::MODULE
+                    },
+                ));
                 self.modules.push(Module {
+                    kind: if interface { "interface" } else { "module" },
                     name: src.slice(name).into(),
                     selection: src.range(name),
                     range: src.range(n),
@@ -172,7 +215,10 @@ impl Analysis for Verilog {
 
 fn instance(src: &Source, n: Node<'_>) -> Option<Instance> {
     let parent = n.parent()?;
-    if parent.kind() != "module_instantiation" {
+    if !matches!(
+        parent.kind(),
+        "module_instantiation" | "interface_instantiation"
+    ) {
         return None;
     }
     let target = parent.child_by_field_name("instance_type")?;

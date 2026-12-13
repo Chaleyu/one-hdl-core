@@ -13,6 +13,7 @@ python3 crates/one-hdl-lsp/tests/smoke.py
 python3 crates/one-hdl-lsp/tests/hdl_smoke.py
 python3 crates/one-hdl-lsp/tests/project_smoke.py
 python3 crates/one-hdl-lsp/tests/structure_smoke.py
+python3 crates/one-hdl-lsp/tests/graph_smoke.py
 python3 scripts/build.py target/staged
 ```
 
@@ -31,3 +32,28 @@ The project scanner accepts workspace folders and root-level files.f lists. Set 
 The parser tracks syntax, including incomplete edits. It does not preprocess macros, evaluate generate conditions, elaborate instances, format code or replace Slang. The walk that extracts symbols currently runs on the complete updated syntax tree.
 
 The initial Rust server, HDL libraries and independent Bluespec grammar were extracted from [zed-one-hdl](https://github.com/Chaleyu/zed-one-hdl). See the MIT license and per-crate notices. The SystemVerilog parser comes from tree-sitter-systemverilog 0.3.1 under MIT.
+
+## Project queries in 0.8.2
+
+`one-hdl-lsp --capabilities` prints the package version and experimental protocol revisions. Both server entry points support `--version`. Standard LSP remains available to editors that never call an experimental method. Structure v1 also reports interfaces separately. [Contract samples](fixtures/structure/responses.json) are replayed against full and incremental text, including a Unicode CRLF buffer.
+
+`OneHDL/project` accepts a registered local `rootUri`, optional `changed` file URIs and optional `input`. Without input it describes the current disk discovery plus open document versions. Explicit input replaces the active configuration of just that root. The next revision must increase. Keep paths relative to the root. Nested file lists use their containing directory. No option is executed.
+
+```json
+{
+  "rootUri": "file:///demo",
+  "changed": ["file:///demo/leaf.sv"],
+  "input": {
+    "schema": 1, "revision": 1, "target": "design", "top": "top",
+    "defines": ["WIDTH=8"], "includeDirs": ["rtl"],
+    "sources": [
+      {"path": "leaf.sv", "language": "systemverilog", "library": "work", "origin": "filelist"},
+      {"path": "top.sv", "language": "systemverilog", "library": "work", "origin": "filelist"}
+    ]
+  }
+}
+```
+
+The response carries ordered sources, disk input SHA-256, open versions, declarations, typed edges with candidate locations, cycle detection, transitive affected files, completeness and issues. File origin and editor revisions are excluded from the digest. The disk digest must be paired with open versions for live results. A report describes source structure only. It cannot establish compiler semantics or authorize edits. Include edges point to indexed sources. Missing headers, unresolved vendor primitives, unrecognized options, scan limits, syntax errors and ambiguous candidates produce partial reports.
+
+The server reuses unchanged documents, reverse caller lists and candidate bindings. It rebuilds the serialized view and checks cycles on each explicit report. A changed list, library, macro, compilation target or source order invalidates cached bindings. Run `python3 crates/one-hdl-lsp/tests/performance.py` with `ONE_HDL_LSP` pointing to the release executable for the 500-file timing and 5,000-file truncation probes.

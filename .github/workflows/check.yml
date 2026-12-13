@@ -24,6 +24,7 @@ jobs:
       - run: python crates/one-hdl-lsp/tests/hdl_smoke.py
       - run: python crates/one-hdl-lsp/tests/project_smoke.py
       - run: python crates/one-hdl-lsp/tests/structure_smoke.py
+      - run: python crates/one-hdl-lsp/tests/graph_smoke.py
       - run: python scripts/build.py target/one-hdl
       - uses: actions/upload-artifact@v4
         with:

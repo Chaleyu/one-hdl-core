@@ -1,5 +1,9 @@
 mod bsv;
+mod graph;
 mod project;
+pub fn capabilities() -> serde_json::Value {
+    serde_json::json!({"OneHDLStructure":1,"OneHDLProject":1})
+}
 mod sv;
 use bsv::Bsv;
 use hdl_core::{Document, Workspace};
@@ -125,6 +129,50 @@ const TYPES: &[&str] = &[
 ];
 
 impl Backend {
+    async fn project_view(&self, q: graph::Query) -> Result<serde_json::Value> {
+        let mut project = self.project.clone().lock_owned().await;
+        let root = project
+            .root(&q.root_uri)
+            .ok_or_else(|| tower_lsp::jsonrpc::Error::invalid_params("Unregistered root"))?;
+        if let Some(input) = q.input {
+            if input.schema != 1
+                || !matches!(input.target.as_str(), "design" | "simulation")
+                || input.sources.len() > 10000
+                || project
+                    .overrides
+                    .get(&root)
+                    .is_some_and(|old| old.revision >= input.revision)
+            {
+                return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                    "Unsupported or stale project input",
+                ));
+            }
+            let path = root.clone();
+            let changed = q.changed.iter().cloned().collect();
+            let index = self.verilog.clone();
+            project = tokio::task::spawn_blocking(move || {
+                project.overrides.insert(path, input);
+                let (next, _) = project.scan(&changed);
+                project.apply(next, &mut index.lock().unwrap());
+                project
+            })
+            .await
+            .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?;
+        }
+        let input = project
+            .inputs
+            .get(&root)
+            .cloned()
+            .ok_or_else(tower_lsp::jsonrpc::Error::invalid_request)?;
+        let disk = project.digests();
+        let snapshot = self.verilog.lock().unwrap().snapshot();
+        tokio::task::spawn_blocking(move || {
+            let cache = project.caches.entry(root.clone()).or_default();
+            graph::report(&root, &input, &snapshot, q.changed, &disk, cache)
+        })
+        .await
+        .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())
+    }
     async fn structure(&self, params: TextDocumentIdentifier) -> Result<serde_json::Value> {
         let snapshot = self.verilog.lock().unwrap().docs.get(&params.uri).cloned();
         let Some(doc) = snapshot else {
@@ -132,7 +180,8 @@ impl Backend {
         };
         Ok(serde_json::json!({
             "schema": 1, "version": doc.version(), "uri": params.uri,
-            "hasErrors": doc.source().has_errors(), "modules": doc.analysis.modules
+            "hasErrors": doc.source().has_errors(), "modules": doc.analysis.modules.iter().filter(|m|m.kind=="module").collect::<Vec<_>>(),
+            "interfaces": doc.analysis.modules.iter().filter(|m|m.kind=="interface").collect::<Vec<_>>()
         }))
     }
 
@@ -218,8 +267,7 @@ impl LanguageServer for Backend {
         }
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
-                experimental: (self.mode == Mode::Unified)
-                    .then(|| serde_json::json!({"OneHDLStructure": 1})),
+                experimental: (self.mode == Mode::Unified).then(capabilities),
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
@@ -361,7 +409,11 @@ impl LanguageServer for Backend {
             for (uri, range) in files {
                 results.push(SymbolInformation {
                     name: name.clone(),
-                    kind: SymbolKind::MODULE,
+                    kind: index.docs[uri]
+                        .symbols
+                        .iter()
+                        .find(|s| s.selection_range == *range)
+                        .map_or(SymbolKind::MODULE, |s| s.kind),
                     location: Location::new(uri.clone(), *range),
                     container_name: None,
                     tags: None,
@@ -527,6 +579,7 @@ pub async fn serve(mode: Mode) {
         client,
         workspace: Default::default(),
     })
+    .custom_method("OneHDL/project", Backend::project_view)
     .custom_method("OneHDL/structure", Backend::structure)
     .finish();
     Server::new(stdin, stdout, socket).serve(service).await;

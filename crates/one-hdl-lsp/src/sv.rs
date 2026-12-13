@@ -59,7 +59,7 @@ fn target<'a>(w: &'a Index, p: &TextDocumentPositionParams) -> Option<(&'a str, 
             return Some((&m.name, m.selection));
         }
         for i in &m.instances {
-            if contains(i.target_range, p.position) {
+            if contains(i.target_range, p.position) || contains(i.selection, p.position) {
                 return Some((&i.target, i.target_range));
             }
         }
@@ -124,8 +124,12 @@ pub fn completion(w: &Index, p: &TextDocumentPositionParams) -> Option<Vec<Compl
                 let (_, decl) = resolve(w, uri, name)?;
                 Some(CompletionItem {
                     label: name.clone(),
-                    kind: Some(CompletionItemKind::MODULE),
-                    detail: Some("Instantiate module".into()),
+                    kind: Some(if decl.kind == "interface" {
+                        CompletionItemKind::INTERFACE
+                    } else {
+                        CompletionItemKind::MODULE
+                    }),
+                    detail: Some(format!("Instantiate {}", decl.kind)),
                     insert_text: Some(decl.instantiate()),
                     ..Default::default()
                 })
@@ -173,7 +177,11 @@ pub fn connect_ports(w: &Index, p: CodeActionParams) -> Option<CodeAction> {
 fn item(uri: &Url, m: &Module) -> CallHierarchyItem {
     CallHierarchyItem {
         name: m.name.clone(),
-        kind: SymbolKind::MODULE,
+        kind: if m.kind == "interface" {
+            SymbolKind::INTERFACE
+        } else {
+            SymbolKind::MODULE
+        },
         uri: uri.clone(),
         range: m.range,
         selection_range: m.selection,
@@ -190,9 +198,10 @@ pub fn prepare(w: &Index, p: &TextDocumentPositionParams) -> Option<CallHierarch
 
 pub fn incoming(w: &Index, to: CallHierarchyItem) -> Vec<CallHierarchyIncomingCall> {
     let mut calls = vec![];
-    for (uri, doc) in &w.docs {
+    for uri in w.callers.get(&to.name).into_iter().flatten() {
+        let doc = &w.docs[uri];
         if w.definition(uri, &to.name)
-            .is_none_or(|loc| loc.uri != to.uri)
+            .is_none_or(|loc| loc.uri != to.uri || loc.range != to.selection_range)
         {
             continue;
         }
@@ -217,7 +226,10 @@ pub fn incoming(w: &Index, to: CallHierarchyItem) -> Vec<CallHierarchyIncomingCa
 
 pub fn outgoing(w: &Index, from: CallHierarchyItem) -> Vec<CallHierarchyOutgoingCall> {
     let mut calls: Vec<CallHierarchyOutgoingCall> = vec![];
-    if let Some((_, m)) = resolve(w, &from.uri, &from.name) {
+    if let Some((url, m)) = resolve(w, &from.uri, &from.name) {
+        if *url != from.uri || from.selection_range != m.selection {
+            return calls;
+        }
         for i in &m.instances {
             let Some((uri, decl)) = resolve(w, &from.uri, &i.target) else {
                 continue;

@@ -1,0 +1,281 @@
+[
+  {
+    "source": "module top;\r\n /*中文 🚀*/ leaf a(), b();\r\nendmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [
+            {
+              "connected": [],
+              "empty": {
+                "end": {
+                  "character": 18,
+                  "line": 1
+                },
+                "start": {
+                  "character": 18,
+                  "line": 1
+                }
+              },
+              "generated": false,
+              "name": "a",
+              "range": {
+                "end": {
+                  "character": 19,
+                  "line": 1
+                },
+                "start": {
+                  "character": 16,
+                  "line": 1
+                }
+              },
+              "selection": {
+                "end": {
+                  "character": 17,
+                  "line": 1
+                },
+                "start": {
+                  "character": 16,
+                  "line": 1
+                }
+              },
+              "target": "leaf",
+              "targetRange": {
+                "end": {
+                  "character": 15,
+                  "line": 1
+                },
+                "start": {
+                  "character": 11,
+                  "line": 1
+                }
+              }
+            },
+            {
+              "connected": [],
+              "empty": {
+                "end": {
+                  "character": 23,
+                  "line": 1
+                },
+                "start": {
+                  "character": 23,
+                  "line": 1
+                }
+              },
+              "generated": false,
+              "name": "b",
+              "range": {
+                "end": {
+                  "character": 24,
+                  "line": 1
+                },
+                "start": {
+                  "character": 21,
+                  "line": 1
+                }
+              },
+              "selection": {
+                "end": {
+                  "character": 22,
+                  "line": 1
+                },
+                "start": {
+                  "character": 21,
+                  "line": 1
+                }
+              },
+              "target": "leaf",
+              "targetRange": {
+                "end": {
+                  "character": 15,
+                  "line": 1
+                },
+                "start": {
+                  "character": 11,
+                  "line": 1
+                }
+              }
+            }
+          ],
+          "kind": "module",
+          "name": "top",
+          "parameters": [],
+          "ports": [],
+          "range": {
+            "end": {
+              "character": 9,
+              "line": 2
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 10,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "module top; for(genvar j=0;j<2;j++) begin:g leaf a(); end endmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [
+            {
+              "connected": [],
+              "empty": {
+                "end": {
+                  "character": 51,
+                  "line": 0
+                },
+                "start": {
+                  "character": 51,
+                  "line": 0
+                }
+              },
+              "generated": true,
+              "name": "a",
+              "range": {
+                "end": {
+                  "character": 52,
+                  "line": 0
+                },
+                "start": {
+                  "character": 49,
+                  "line": 0
+                }
+              },
+              "selection": {
+                "end": {
+                  "character": 50,
+                  "line": 0
+                },
+                "start": {
+                  "character": 49,
+                  "line": 0
+                }
+              },
+              "target": "leaf",
+              "targetRange": {
+                "end": {
+                  "character": 48,
+                  "line": 0
+                },
+                "start": {
+                  "character": 44,
+                  "line": 0
+                }
+              }
+            }
+          ],
+          "kind": "module",
+          "name": "top",
+          "parameters": [],
+          "ports": [],
+          "range": {
+            "end": {
+              "character": 67,
+              "line": 0
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 10,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "module empty(); endmodule",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [
+        {
+          "instances": [],
+          "kind": "module",
+          "name": "empty",
+          "parameters": [],
+          "ports": [],
+          "range": {
+            "end": {
+              "character": 25,
+              "line": 0
+            },
+            "start": {
+              "character": 0,
+              "line": 0
+            }
+          },
+          "selection": {
+            "end": {
+              "character": 12,
+              "line": 0
+            },
+            "start": {
+              "character": 7,
+              "line": 0
+            }
+          }
+        }
+      ],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "",
+    "result": {
+      "hasErrors": false,
+      "interfaces": [],
+      "modules": [],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  },
+  {
+    "source": "module broken(",
+    "result": {
+      "hasErrors": true,
+      "interfaces": [],
+      "modules": [],
+      "schema": 1,
+      "uri": "file:///contract.sv",
+      "version": 1
+    }
+  }
+]
