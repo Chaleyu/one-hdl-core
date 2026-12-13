@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""JSON-RPC smoke test for bsv-lsp. Run: python3 tests/smoke.py."""
+"""Replay identical BSV requests against both stdio entry points."""
 import json
 import os
 import subprocess
-import sys
 import time
 
-BIN = os.environ.get("BSV_LSP", os.path.join(os.path.dirname(__file__), "..", "..", "..", "target", "debug", "bsv-lsp"))
+DEBUG = os.path.join(os.path.dirname(__file__), "..", "..", "..", "target", "debug")
+BIN = os.environ.get("BSV_LSP", os.path.join(DEBUG, "bsv-lsp"))
 
 class Client:
     def __init__(self, binary=BIN):
@@ -55,7 +55,7 @@ class Client:
         finally:
             self.proc.kill()
 
-def main():
+def exercise(binary):
     text = """package Counter;
 
 interface CounterIfc;
@@ -73,9 +73,9 @@ endmodule
 endpackage
 """
     uri = "file:///tmp/one-hdl-smoke.bsv"
-    c = Client()
+    c = Client(binary)
     try:
-        rid = c.send("initialize", {"processId": None, "rootUri": "file:///tmp", "capabilities": {}})
+        rid = c.send("initialize", {"processId": None, "rootUri": None, "capabilities": {}})
         caps = c.wait(rid).get("result", {}).get("capabilities", {})
         assert "documentSymbolProvider" in caps
         assert "completionProvider" in caps
@@ -88,6 +88,7 @@ endpackage
 
         rid = c.send("textDocument/completion", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 0}})
         labels = [x["label"] for x in c.wait(rid).get("result", [])]
+        assert {"module", "Reg", "CounterIfc", "mkCounter"} <= set(labels), labels
         assert len(labels) >= 50, len(labels)
 
         rid = c.send("textDocument/hover", {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 9}})
@@ -117,9 +118,14 @@ endpackage
                 if diagnostics:
                     break
         assert diagnostics, "expected syntax diagnostics"
-        print("bsv-lsp smoke: ok")
+        assert all(d["source"] == "bsv-lsp" for d in diagnostics)
+        return names, labels, hover, loc, diagnostics
     finally:
         c.close()
 
 if __name__ == "__main__":
-    main()
+    unified = os.environ.get("ONE_HDL_LSP", os.path.join(DEBUG, "one-hdl-lsp"))
+    standalone = exercise(BIN)
+    shared = exercise(unified)
+    assert shared == standalone, (shared, standalone)
+    print("bsv-lsp and one-hdl-lsp BSV parity: ok")

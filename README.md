@@ -44,6 +44,14 @@ The unified server advertises `experimental.OneHDLStructure = 1`. Send `OneHDL/s
 
 The project scanner accepts workspace folders and root-level files.f lists. Set initializationOptions.fileLists to an empty array for open buffers only. Relative -f and -F entries resolve from the containing list. Discovery excludes symlinks and paths outside a root. Names are resolved within the closest workspace folder, preferring a unique declaration in the same file. Ambiguous results have no definition.
 
+## Bluespec components
+
+[tree-sitter-bsv](grammars/tree-sitter-bsv) contains the grammar, generated
+parser, Rust binding and highlight query. Zed uses this directory directly.
+[hdl-bsv](crates/hdl-bsv) uses the grammar with `hdl-core` for document symbols,
+completion, hover and definition lookup. Both `bsv-lsp` and `one-hdl-lsp`
+delegate to the same library.
+
 ## Scope and provenance
 
 The parser tracks syntax, including incomplete edits. It does not preprocess macros, evaluate generate conditions, elaborate instances, format code or replace Slang. The walk that extracts symbols currently runs on the complete updated syntax tree.

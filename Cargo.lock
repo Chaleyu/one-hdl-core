@@ -266,6 +266,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5419bdc4f6a9207fbeba6d11b604d481addf78ecd10c11ad51e76c2f6482748d"
 
 [[package]]
+name = "hdl-bsv"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "lsp-types",
+ "tree-sitter",
+ "tree-sitter-bsv",
+]
+
+[[package]]
 name = "hdl-core"
 version = "1.0.0"
 dependencies = [
@@ -474,6 +484,7 @@ checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
 name = "one-hdl-lsp"
 version = "1.0.0"
 dependencies = [
+ "hdl-bsv",
  "hdl-core",
  "hdl-verilog",
  "serde",
@@ -481,8 +492,6 @@ dependencies = [
  "sha2",
  "tokio",
  "tower-lsp",
- "tree-sitter",
- "tree-sitter-bsv",
 ]
 
 [[package]]

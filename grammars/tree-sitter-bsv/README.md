@@ -1,7 +1,9 @@
 # tree-sitter-bsv (independent)
 
 An independent Tree-sitter grammar for Bluespec SystemVerilog, maintained for the
-[one-hdl](https://github.com/Chaleyu/zed-one-hdl) Zed extension.
+[One HDL Zed extension](https://github.com/Chaleyu/zed-one-hdl) and the
+[hdl-bsv analysis library](../../crates/hdl-bsv). Zed loads the grammar
+directly from `grammars/tree-sitter-bsv` at the pinned Core revision.
 
 The grammar is written from the language structure described by the official BSC
 reference guide. It is **not** a line-by-line port of `BSV_lang.tex` and does not

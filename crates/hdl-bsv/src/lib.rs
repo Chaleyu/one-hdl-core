@@ -1,6 +1,12 @@
-use hdl_core::{Analysis, Source};
-use tower_lsp::lsp_types::*;
+//! Shared Bluespec analysis for the standalone and unified One HDL servers.
+mod builtins;
+use builtins::{keyword_docs, KEYWORDS, TYPES};
+use hdl_core::{Analysis, Document, Source, Workspace};
+use lsp_types::{
+    CompletionItem, CompletionItemKind, DocumentSymbol, Location, Position, Range, SymbolKind, Url,
+};
 use tree_sitter::Node;
+
 #[derive(Default)]
 pub struct Bsv;
 
@@ -19,6 +25,7 @@ impl Analysis for Bsv {
         }
     }
 }
+
 fn decl_name(node: Node<'_>) -> Option<Node<'_>> {
     if let Some(name) = node.child_by_field_name("name") {
         return Some(name);
@@ -44,11 +51,83 @@ fn symbol_kind(kind: &str) -> SymbolKind {
     }
 }
 
+/// Completion candidates for the current set of open BSV documents.
+pub fn completions(workspace: &Workspace<Bsv>) -> Vec<CompletionItem> {
+    let item = |label: &str, kind, detail: &str| CompletionItem {
+        label: label.to_owned(),
+        kind: Some(kind),
+        detail: Some(detail.to_owned()),
+        ..Default::default()
+    };
+    KEYWORDS
+        .iter()
+        .map(|word| item(word, CompletionItemKind::KEYWORD, "BSV keyword"))
+        .chain(
+            TYPES
+                .iter()
+                .map(|ty| item(ty, CompletionItemKind::TYPE_PARAMETER, "BSV built-in type")),
+        )
+        .chain(
+            workspace
+                .names
+                .keys()
+                .map(|name| item(name, CompletionItemKind::MODULE, "BSV declaration")),
+        )
+        .collect()
+}
+
+/// Return documentation and the UTF-16 token range in this snapshot.
+pub fn documentation(doc: &Document<Bsv>, position: Position) -> Option<(Range, String)> {
+    let (node, word) = doc.source().token(position)?;
+    let text = keyword_docs(word)
+        .map(str::to_owned)
+        .or_else(|| match node.kind() {
+            "identifier" => Some(format!("BSV identifier: {word}")),
+            "type_identifier" | "type_name" => Some(format!("BSV type: {word}")),
+            _ => None,
+        })?;
+    Some((doc.source().range(node), text))
+}
+
+/// Resolve names using the same workspace snapshot as the source token.
+pub fn definition(workspace: &Workspace<Bsv>, uri: &Url, position: Position) -> Option<Location> {
+    let (_, word) = workspace.docs.get(uri)?.source().token(position)?;
+    workspace.definition(uri, word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lsp_types::TextDocumentContentChangeEvent;
     type Document = hdl_core::Document<Bsv>;
     type Workspace = hdl_core::Workspace<Bsv>;
+
+    #[test]
+    fn shared_queries_follow_open_documents() {
+        let mut workspace = Workspace::default();
+        let api = Url::parse("file:///Api.bsv").unwrap();
+        let caller = Url::parse("file:///Client.bsv").unwrap();
+        let source = "package Client; import Api::*; endpackage";
+        let (client, errors) = Document::parse(source.into(), 1).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let pos = Position::new(0, source.find("Api").unwrap() as u32);
+        let (span, docs) = documentation(&client, Position::new(0, 1)).unwrap();
+        assert_eq!(span, Range::new(Position::new(0, 0), Position::new(0, 7)));
+        assert!(docs.contains("BSV package"));
+        workspace.insert(caller.clone(), client);
+        let (declaration, _) = Document::parse("package Api; endpackage".into(), 1).unwrap();
+        workspace.insert(api.clone(), declaration);
+        assert_eq!(definition(&workspace, &caller, pos).unwrap().uri, api);
+        assert!(completions(&workspace)
+            .iter()
+            .any(|item| item.label == "Api"));
+        workspace.remove(&api);
+        assert!(definition(&workspace, &caller, pos).is_none());
+        assert!(!completions(&workspace)
+            .iter()
+            .any(|item| item.label == "Api"));
+    }
+
     #[test]
     fn unicode_positions() {
         let text = "/*中🚀*/ package Foo;\r\nendpackage";

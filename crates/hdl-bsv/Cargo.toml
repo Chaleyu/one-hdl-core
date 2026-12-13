@@ -1,0 +1,13 @@
+[package]
+name = "hdl-bsv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bluespec SystemVerilog analysis for One HDL"
+publish = false
+
+[dependencies]
+hdl-core = { path = "../hdl-core" }
+lsp-types = "0.94.1"
+tree-sitter = "0.25"
+tree-sitter-bsv = { path = "../../grammars/tree-sitter-bsv" }

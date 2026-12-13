@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/hdl-core", "crates/hdl-verilog", "crates/bsv-grammar", "crates/one-hdl-lsp"]
+members = [
+    "crates/hdl-core",
+    "crates/hdl-bsv",
+    "crates/hdl-verilog",
+    "crates/one-hdl-lsp",
+    "grammars/tree-sitter-bsv",
+]
 resolver = "2"
 
 [workspace.package]

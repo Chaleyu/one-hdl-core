@@ -5,8 +5,9 @@ BSV entry point. See [One HDL](../../README.md#protocol)
 for the unified server and Verilog/SystemVerilog features.
 
 A small Language Server Protocol implementation for Bluespec SystemVerilog,
-built on `tree-sitter-bsv` from the `crates/bsv-grammar/` directory inside the
-One HDL Core project.
+using [hdl-bsv](../hdl-bsv) for language analysis and
+[tree-sitter-bsv](../../grammars/tree-sitter-bsv) for parsing.
+Both server entry points use the same BSV implementation.
 
 It is the companion server for the one-hdl Zed extension. It is intentionally
 small: it complements the parser, it is not a replacement for the BSC compiler.
@@ -35,7 +36,7 @@ use BSC for that.
 ## Test
 
 ```sh
-cargo test --locked
+cargo test --locked -p tree-sitter-bsv -p hdl-bsv -p one-hdl-lsp
 cargo build --locked
 python3 tests/smoke.py
 python3 tests/hdl_smoke.py

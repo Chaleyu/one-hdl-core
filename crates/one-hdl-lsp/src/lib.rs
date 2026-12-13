@@ -1,4 +1,3 @@
-mod bsv;
 mod graph;
 mod project;
 const STRUCTURE_SCHEMA: u32 = 1;
@@ -48,7 +47,7 @@ pub fn inspect(
 }
 
 mod sv;
-use bsv::Bsv;
+use hdl_bsv::Bsv;
 use hdl_core::{Document, Workspace};
 use hdl_verilog::Verilog;
 use project::Project;
@@ -80,96 +79,6 @@ struct Backend {
     verilog: Arc<Mutex<Workspace<Verilog>>>,
     workspace: Arc<Mutex<Workspace<Bsv>>>,
 }
-
-fn keyword_docs(word: &str) -> Option<&'static str> {
-    match word {
-        "package" | "endpackage" => {
-            Some("BSV package declaration. A package groups types, functions and modules.")
-        }
-        "module" | "endmodule" => {
-            Some("BSV module: a hardware module with an interface and rules/methods.")
-        }
-        "interface" | "endinterface" => {
-            Some("BSV interface: a collection of methods exposed by a module.")
-        }
-        "method" | "endmethod" => Some("BSV method definition or interface method declaration."),
-        "rule" | "endrule" => Some("BSV rule: an atomic state transition guarded by a condition."),
-        "typeclass" | "endtypeclass" => Some("BSV typeclass declaration."),
-        "instance" | "endinstance" => Some("BSV typeclass instance."),
-        "typedef" => Some("BSV type synonym declaration."),
-        "function" | "endfunction" => Some("BSV function."),
-        "if" | "else" => Some("BSV conditional statement."),
-        "case" | "endcase" => Some("BSV case statement."),
-        "for" | "while" => Some("BSV loop statement."),
-        "begin" | "end" => Some("BSV begin/end block."),
-        "return" => Some("Return from a BSV function or method."),
-        "let" => Some("Local binding."),
-        "parameter" => Some("Module parameter or type parameter."),
-        "UInt" | "Int" | "Bit" | "Integer" => Some("BSV numeric type."),
-        "Action" => Some("BSV Action type: a method with no return value."),
-        "ActionValue" => {
-            Some("BSV ActionValue#(t): a method returning a value and performing an action.")
-        }
-        "Reg" | "Wire" => Some("BSV state element type."),
-        "Bool" => Some("BSV boolean type."),
-        "String" => Some("BSV string type."),
-        "void" => Some("No return value."),
-        _ => None,
-    }
-}
-
-const KEYWORDS: &[&str] = &[
-    "package",
-    "endpackage",
-    "module",
-    "endmodule",
-    "interface",
-    "endinterface",
-    "typeclass",
-    "endtypeclass",
-    "instance",
-    "endinstance",
-    "import",
-    "export",
-    "typedef",
-    "function",
-    "endfunction",
-    "method",
-    "endmethod",
-    "rule",
-    "endrule",
-    "if",
-    "else",
-    "case",
-    "endcase",
-    "default",
-    "for",
-    "while",
-    "begin",
-    "end",
-    "return",
-    "let",
-    "parameter",
-];
-
-const TYPES: &[&str] = &[
-    "bit",
-    "int",
-    "Integer",
-    "Bool",
-    "String",
-    "void",
-    "Action",
-    "ActionValue",
-    "UInt",
-    "Int",
-    "Bit",
-    "Reg",
-    "Wire",
-    "Vector",
-    "Maybe",
-    "Tuple2",
-];
 
 impl Backend {
     async fn project_view(&self, q: graph::Query) -> Result<serde_json::Value> {
@@ -487,45 +396,13 @@ impl LanguageServer for Backend {
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let p = params.text_document_position;
-        if self.snapshot(&p.text_document.uri).is_none() {
-            return Ok(
-                sv::completion(&self.verilog.lock().unwrap(), &p).map(CompletionResponse::Array)
-            );
+        {
+            let bsv = self.workspace.lock().unwrap();
+            if bsv.docs.contains_key(&p.text_document.uri) {
+                return Ok(Some(CompletionResponse::Array(hdl_bsv::completions(&bsv))));
+            }
         }
-        let mut items = Vec::new();
-        for keyword in KEYWORDS {
-            items.push(CompletionItem {
-                label: (*keyword).to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                detail: Some("BSV keyword".to_string()),
-                ..Default::default()
-            });
-        }
-        for ty in TYPES {
-            items.push(CompletionItem {
-                label: (*ty).to_string(),
-                kind: Some(CompletionItemKind::TYPE_PARAMETER),
-                detail: Some("BSV built-in type".to_string()),
-                ..Default::default()
-            });
-        }
-        let names: Vec<_> = self
-            .workspace
-            .lock()
-            .unwrap()
-            .names
-            .keys()
-            .cloned()
-            .collect();
-        for label in names {
-            items.push(CompletionItem {
-                label,
-                kind: Some(CompletionItemKind::MODULE),
-                detail: Some("BSV declaration".into()),
-                ..Default::default()
-            });
-        }
-        Ok(Some(CompletionResponse::Array(items)))
+        Ok(sv::completion(&self.verilog.lock().unwrap(), &p).map(CompletionResponse::Array))
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
@@ -533,24 +410,15 @@ impl LanguageServer for Backend {
         let Some(snapshot) = self.snapshot(&p.text_document.uri) else {
             return Ok(sv::hover(&self.verilog.lock().unwrap(), &p));
         };
-        let Some((node, word)) = snapshot.source().token(p.position) else {
-            return Ok(None);
-        };
-        let doc = keyword_docs(word)
-            .map(|s| s.to_string())
-            .or_else(|| match node.kind() {
-                "identifier" => Some(format!("BSV identifier: {}", word)),
-                "type_identifier" | "type_name" => Some(format!("BSV type: {}", word)),
-                _ => None,
-            });
-        let Some(doc) = doc else { return Ok(None) };
-        Ok(Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value: doc,
+        Ok(
+            hdl_bsv::documentation(&snapshot, p.position).map(|(range, value)| Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value,
+                }),
+                range: Some(range),
             }),
-            range: Some(snapshot.source().range(node)),
-        }))
+        )
     }
 
     async fn goto_definition(
@@ -558,20 +426,16 @@ impl LanguageServer for Backend {
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
         let p = params.text_document_position_params;
-        let uri = p.text_document.uri.clone();
-        let Some(snapshot) = self.snapshot(&uri) else {
-            return Ok(sv::definition(&self.verilog.lock().unwrap(), &p)
-                .map(GotoDefinitionResponse::Scalar));
-        };
-        let Some((_, word)) = snapshot.source().token(p.position) else {
-            return Ok(None);
-        };
-        Ok(self
-            .workspace
-            .lock()
-            .unwrap()
-            .definition(&uri, word)
-            .map(GotoDefinitionResponse::Scalar))
+        let uri = &p.text_document.uri;
+        {
+            let bsv = self.workspace.lock().unwrap();
+            if bsv.docs.contains_key(uri) {
+                return Ok(
+                    hdl_bsv::definition(&bsv, uri, p.position).map(GotoDefinitionResponse::Scalar)
+                );
+            }
+        }
+        Ok(sv::definition(&self.verilog.lock().unwrap(), &p).map(GotoDefinitionResponse::Scalar))
     }
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
