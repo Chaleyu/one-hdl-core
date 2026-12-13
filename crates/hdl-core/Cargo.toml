@@ -8,3 +8,4 @@ publish = false
 [dependencies]
 tree-sitter = "0.25"
 lsp-types = "0.94.1"
+hdl-types = { path = "../hdl-types" }

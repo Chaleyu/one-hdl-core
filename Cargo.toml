@@ -8,6 +8,10 @@ members = [
     "crates/hdl-tcl",
     "crates/hdl-project",
     "crates/hdl-tools",
+    "crates/hdl-elab",
+    "crates/hdl-types",
+    "crates/hdl-preprocessor",
+    "crates/hdl-semantic",
     "crates/hdl-lsp",
     "grammars/tree-sitter-bsv",
 ]

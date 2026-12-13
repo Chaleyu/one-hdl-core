@@ -303,9 +303,14 @@ dependencies = [
 name = "hdl-core"
 version = "1.0.0"
 dependencies = [
+ "hdl-types",
  "lsp-types",
  "tree-sitter",
 ]
+
+[[package]]
+name = "hdl-elab"
+version = "1.0.0"
 
 [[package]]
 name = "hdl-lsp"
@@ -313,10 +318,14 @@ version = "1.0.0"
 dependencies = [
  "hdl-bsv",
  "hdl-core",
+ "hdl-elab",
+ "hdl-preprocessor",
  "hdl-project",
  "hdl-scala",
+ "hdl-semantic",
  "hdl-tcl",
  "hdl-tools",
+ "hdl-types",
  "hdl-verilog",
  "hdl-vhdl",
  "serde",
@@ -324,6 +333,13 @@ dependencies = [
  "sha2",
  "tokio",
  "tower-lsp",
+]
+
+[[package]]
+name = "hdl-preprocessor"
+version = "1.0.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -344,6 +360,18 @@ dependencies = [
  "serde",
  "tree-sitter",
  "tree-sitter-scala",
+]
+
+[[package]]
+name = "hdl-semantic"
+version = "1.0.0"
+dependencies = [
+ "hdl-core",
+ "hdl-elab",
+ "hdl-types",
+ "lsp-types",
+ "serde",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -368,6 +396,14 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "hdl-types"
+version = "1.0.0"
+dependencies = [
+ "hdl-elab",
+ "serde",
 ]
 
 [[package]]

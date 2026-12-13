@@ -1,105 +1,37 @@
-//! Small, deliberately partial integer language. No macro expansion, casts,
-//! signed bit-vector arithmetic, functions or evaluation of project code.
+//! Widths and type layouts evaluated in an instance-specific environment.
 use std::collections::BTreeMap;
-
-#[derive(Default)]
+mod layout;
+pub use hdl_elab::key;
+pub use layout::Layout;
+#[derive(Clone, Default)]
 pub struct Values {
     pub vhdl: bool,
-    pub names: BTreeMap<String, i64>,
+    pub names: hdl_elab::Env,
+    pub aliases: BTreeMap<String, String>,
 }
-
-pub fn key(name: &str, vhdl: bool) -> String {
-    if vhdl {
-        name.to_ascii_lowercase()
-    } else {
-        name.to_owned()
-    }
-}
-
-struct Expr<'a> {
-    rest: &'a str,
-    values: &'a Values,
-}
-
-impl Expr<'_> {
-    fn eat(&mut self, token: char) -> bool {
-        self.rest = self.rest.trim_start();
-        if let Some(rest) = self.rest.strip_prefix(token) {
-            self.rest = rest;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn atom(&mut self, depth: u8) -> Option<i64> {
-        if depth > 24 {
-            return None;
-        }
-        if self.eat('(') {
-            let n = self.sum(depth + 1)?;
-            return self.eat(')').then_some(n);
-        }
-        if self.eat('-') {
-            return self.atom(depth + 1)?.checked_neg();
-        }
-        if self.eat('+') {
-            return self.atom(depth + 1);
-        }
-        let end = self
-            .rest
-            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .unwrap_or(self.rest.len());
-        let (word, rest) = self.rest.split_at(end);
-        self.rest = rest;
-        if word.starts_with(|c: char| c.is_ascii_digit()) {
-            word.replace('_', "").parse::<i32>().ok().map(i64::from)
-        } else {
-            self.values.names.get(&key(word, self.values.vhdl)).copied()
-        }
-    }
-    fn product(&mut self, depth: u8) -> Option<i64> {
-        let mut n = self.atom(depth)?;
-        loop {
-            if self.eat('*') {
-                n = n.checked_mul(self.atom(depth)?)?;
-            } else if self.eat('/') {
-                n = n.checked_div(self.atom(depth)?)?;
-            } else {
-                return Some(n);
-            }
-            i32::try_from(n).ok()?;
-        }
-    }
-    fn sum(&mut self, depth: u8) -> Option<i64> {
-        let mut n = self.product(depth)?;
-        loop {
-            if self.eat('+') {
-                n = n.checked_add(self.product(depth)?)?;
-            } else if self.eat('-') {
-                n = n.checked_sub(self.product(depth)?)?;
-            } else {
-                return Some(n);
-            }
-            i32::try_from(n).ok()?;
-        }
-    }
-}
-
 impl Values {
-    pub fn eval(&self, text: &str) -> Option<i64> {
-        if text.len() > 512 || text.contains("--") || text.contains("++") {
-            return None;
+    pub fn resolve_constants(&mut self, constants: &BTreeMap<String, String>) -> Vec<String> {
+        let mut pending = constants.clone();
+        for _ in 0..32 {
+            let count = pending.len();
+            pending.retain(|name, expr| {
+                if let Some(n) = self.eval(expr) {
+                    self.names.insert(name.clone(), n);
+                    false
+                } else {
+                    true
+                }
+            });
+            if pending.len() == count {
+                break;
+            }
         }
-        let mut parser = Expr {
-            rest: text,
-            values: self,
-        };
-        let n = parser.sum(0)?;
-        parser.rest.trim().is_empty().then_some(n)
+        pending.into_keys().collect()
     }
-
-    pub fn width(&self, ty: &str) -> Option<i64> {
+    pub fn eval(&self, text: &str) -> Option<i64> {
+        hdl_elab::eval(text, &self.names, self.vhdl)
+    }
+    fn primitive_width(&self, ty: &str) -> Option<i64> {
         if self.vhdl {
             let ty = ty.trim().to_ascii_lowercase();
             if matches!(ty.as_str(), "std_logic" | "std_ulogic" | "bit" | "boolean") {
@@ -186,7 +118,7 @@ mod tests {
         assert_eq!(v.width("wire [N:0]"), None);
         for s in [
             "4/0",
-            "1<<5",
+            "1<<65",
             "f()",
             "1+2 tail",
             "2147483647*2",

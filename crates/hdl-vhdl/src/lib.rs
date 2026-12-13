@@ -19,6 +19,7 @@ pub struct Vhdl {
 }
 
 pub struct ComponentCall {
+    pub label_range: Range,
     pub owner: Range,
     pub label: String,
     pub target: String,
@@ -70,6 +71,10 @@ pub struct Instance {
     pub entity_range: Range,
     pub architecture: Option<String>,
     pub architecture_range: Option<Range>,
+    #[serde(skip)]
+    pub actual_generics: Vec<hdl_core::interface::Actual>,
+    #[serde(skip)]
+    pub actual_ports: Vec<hdl_core::interface::Actual>,
     pub generic_map: Vec<Formal>,
     pub port_map: Vec<Formal>,
 }
@@ -234,6 +239,8 @@ fn instance(src: &Source, n: Node<'_>) -> Option<(Instance, DocumentSymbol)> {
             entity_range: src.range(entity),
             architecture: arch.map(|a| src.slice(a).into()),
             architecture_range: arch.map(|a| src.range(a)),
+            actual_generics: actuals(src, n, "generic_map_aspect"),
+            actual_ports: actuals(src, n, "port_map_aspect"),
             generic_map: formals(src, n, "generic_map_aspect"),
             port_map: formals(src, n, "port_map_aspect"),
         },
@@ -354,6 +361,7 @@ impl Analysis for Vhdl {
                     ) {
                         if children(component).count() == 1 {
                             self.components.push(ComponentCall {
+                                label_range: src.range(label),
                                 owner: owner.selection,
                                 label: src.slice(label).into(),
                                 target: src.slice(component).into(),

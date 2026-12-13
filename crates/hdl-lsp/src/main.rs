@@ -41,17 +41,26 @@ fn main() {
             let mut args = env::args().skip(2);
             let mut target = "design".to_owned();
             let mut xpr = None;
+            let mut defines = vec![];
+            let mut single_unit = false;
             while let Some(flag) = args.next() {
+                if flag == "--single-unit" {
+                    single_unit = true;
+                    continue;
+                }
                 match (flag.as_str(), args.next()) {
+                    ("--define", Some(value)) => defines.push(value),
                     ("--target", Some(value)) => target = value,
                     ("--xpr", Some(value)) => xpr = Some(PathBuf::from(value)),
                     _ => {
-                        eprintln!("Usage: --design|--check-interfaces [--xpr path] [--target design|simulation]");
+                        eprintln!("Usage: --design|--check-interfaces [--xpr path] [--target design|simulation] [--define NAME=VALUE] [--single-unit]");
                         std::process::exit(2);
                     }
                 }
             }
-            match env::current_dir().and_then(|root| hdl_lsp::inspect_design(&root, xpr, &target)) {
+            match env::current_dir().and_then(|root| {
+                hdl_lsp::inspect_configured_design(&root, xpr, &target, defines, single_unit)
+            }) {
                 Ok(report) => {
                     println!("{}", serde_json::to_string(&report).unwrap());
                     if mode == "--check-interfaces" {

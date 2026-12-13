@@ -1,5 +1,6 @@
 //! Adapt language CSTs to the common checker without reparsing or opening
 //! extra paths. Indices are scoped to the enclosing design snapshot.
+mod instances;
 use super::*;
 use hdl_bsv::rtl::Pin;
 use hdl_core::interface::{Call, Check, Contract, Formal, Values};
@@ -11,6 +12,7 @@ pub(super) struct Index {
     contracts: BTreeMap<usize, Contract>,
     signals: BTreeMap<usize, Vec<(String, String)>>,
     components: BTreeMap<(usize, String), Vec<Contract>>,
+    sites: BTreeMap<usize, Position>,
     calls: BTreeMap<usize, Call>,
     rtl_modules: BTreeSet<usize>,
     tables: BTreeMap<usize, Vec<Pin>>,
@@ -22,6 +24,7 @@ pub(super) struct Index {
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
+    elaboration: instances::Elaboration,
     pub interface_status: &'static str,
     interface_checks: Vec<Checked>,
     interface_diagnostics: Vec<Finding>,
@@ -40,12 +43,14 @@ struct Pair {
 
 #[derive(Serialize)]
 struct Checked {
+    path: String,
     edge: usize,
     status: &'static str,
 }
 
 #[derive(Serialize)]
 struct Finding {
+    path: String,
     edge: Option<usize>,
     source: usize,
     range: Range,
@@ -67,6 +72,9 @@ struct Link {
 
 impl Summary {
     fn record(&mut self, edge: Option<usize>, source: usize, check: Check) -> &'static str {
+        self.at("", edge, source, check)
+    }
+    fn at(&mut self, path: &str, edge: Option<usize>, source: usize, check: Check) -> &'static str {
         let status = if check.issues.is_empty() {
             "matched"
         } else if check.issues.iter().all(|i| i.uncertain) {
@@ -76,6 +84,7 @@ impl Summary {
         };
         for item in check.issues {
             self.interface_diagnostics.push(Finding {
+                path: path.into(),
                 edge,
                 source,
                 range: item.range,
@@ -89,13 +98,17 @@ impl Summary {
             });
         }
         if let Some(edge) = edge {
-            self.interface_checks.push(Checked { edge, status });
+            self.interface_checks.push(Checked {
+                edge,
+                status,
+                path: path.into(),
+            });
         }
         status
     }
 
     pub(super) fn detail(&self, g: &Hierarchy, id: usize) -> String {
-        let mut labels = vec![];
+        let mut labels: Vec<_> = self.elaboration.detail(id).into_iter().collect();
         for link in &self.bsv_rtl {
             if link.bsv == id || link.rtl == Some(id) {
                 labels.push(format!("BSC RTL {}", link.status));
@@ -148,6 +161,7 @@ fn entity(e: &hdl_vhdl::Entity) -> Contract {
         vhdl: true,
         parameters: e.generics.iter().map(field).collect(),
         ports: e.ports.iter().map(field).collect(),
+        ..Contract::default()
     }
 }
 
@@ -174,7 +188,12 @@ impl Index {
                     p.packed_dimensions.concat()
                 )
             } else {
-                "?".into()
+                format!(
+                    "{}{} @ {}",
+                    p.data_type.as_deref().unwrap_or("logic"),
+                    p.packed_dimensions.concat(),
+                    p.unpacked_dimensions.concat()
+                )
             };
             c.ports.push(Formal {
                 name: p.name.clone(),
@@ -230,7 +249,20 @@ impl Index {
         );
     }
 
+    pub fn direct(&mut self, id: usize, i: &hdl_vhdl::Instance) {
+        self.sites.insert(id, i.selection.start);
+        self.calls.insert(
+            id,
+            Call {
+                vhdl: true,
+                parameters: i.actual_generics.clone(),
+                ports: i.actual_ports.clone(),
+                incomplete: false,
+            },
+        );
+    }
     pub fn component(&mut self, id: usize, i: &hdl_vhdl::ComponentCall) {
+        self.sites.insert(id, i.label_range.start);
         self.calls.insert(
             id,
             Call {
@@ -402,143 +434,14 @@ impl Index {
         Ok(linked)
     }
 
-    pub fn finish(self, g: &Hierarchy, input: &ProjectInput) -> io::Result<Summary> {
+    pub fn finish(
+        mut self,
+        g: &Hierarchy,
+        input: &ProjectInput,
+        model: &mut hdl_semantic::Model,
+    ) -> io::Result<Summary> {
         let mut summary = Summary::default();
-        let linked = self.links(g, input, &mut summary)?;
-        let mut owners = BTreeMap::new();
-        for e in &g.edges {
-            if e.kind == "implementation" {
-                for &id in &e.candidates {
-                    owners.insert(id, e.from.unwrap());
-                }
-            }
-        }
-        // Collapse the architecture body into its entity for parameter flow.
-        // Wait for all parents before checking a shared child. Keep only values
-        // that agree across instances. Cycles retain no inherited assumptions.
-        let owner = |id: usize| *owners.get(&id).unwrap_or(&id);
-        let mut pending = vec![0usize; g.nodes.len()];
-        let mut outgoing = vec![vec![]; g.nodes.len()];
-        let mut order = vec![];
-        for (i, e) in g.edges.iter().enumerate() {
-            if !matches!(e.kind, "component" | "instance" | "bvi" | "entity") {
-                continue;
-            }
-            if let Some(child) = e.child() {
-                pending[owner(child)] += 1;
-                outgoing[owner(e.from.unwrap())].push(i);
-            } else if e.kind != "entity" {
-                let mut check = Check::default();
-                check.unknown(e.range, format!("{} target {}", e.state, e.target));
-                summary.record(Some(i), e.source, check);
-            }
-        }
-        let mut ready: Vec<_> = pending
-            .iter()
-            .enumerate()
-            .filter_map(|(id, n)| (*n == 0).then_some(id))
-            .collect();
-        let mut values = BTreeMap::new();
-        for id in &ready {
-            if let Some(c) = self.contracts.get(id) {
-                values.insert(*id, c.defaults());
-            }
-        }
-        while let Some(id) = ready.pop() {
-            for i in outgoing[id].drain(..) {
-                let dest = owner(g.edges[i].child().unwrap());
-                pending[dest] -= 1;
-                if pending[dest] == 0 {
-                    ready.push(dest);
-                }
-                order.push(i);
-            }
-        }
-        order.extend(outgoing.into_iter().flatten());
-        let mut budget = 1_000_000usize;
-        for i in order {
-            let e = &g.edges[i];
-            let child = owner(e.child().unwrap());
-            let report = e.cross_language || linked.contains(&child);
-            let mut check = Check::default();
-            let Some(target) = self.contracts.get(&child) else {
-                if !report {
-                    continue;
-                }
-                check.unknown(
-                    e.range,
-                    format!("No usable RTL or entity interface for {}", e.target),
-                );
-                summary.record(Some(i), e.source, check);
-                continue;
-            };
-            let from = e.from.unwrap();
-            let parent = self.contracts.get(&owner(from));
-            let empty = Values {
-                vhdl: g.nodes[from].kind == "architecture",
-                ..Values::default()
-            };
-            let caller = values
-                .get(&owner(from))
-                .filter(|_| pending[owner(from)] == 0)
-                .unwrap_or(&empty);
-            let components = self
-                .components
-                .get(&(from, e.target.to_ascii_lowercase()))
-                .map_or(&[][..], Vec::as_slice);
-            let signals = self.signals.get(&from).map_or(&[][..], Vec::as_slice);
-            budget = budget
-                .checked_sub(
-                    target.ports.len()
-                        + target.parameters.len()
-                        + signals.len()
-                        + components
-                            .first()
-                            .map_or(0, |c| c.parameters.len() + c.ports.len())
-                        + parent.map_or(0, |c| c.ports.len() + c.parameters.len()),
-                )
-                .ok_or_else(|| invalid("Too many interface comparisons"))?;
-            if let Some(pins) = self.bvi.get(&i) {
-                let defaults = target.defaults();
-                let mut ports: BTreeMap<_, _> = target.ports.iter().map(|p| (&p.name, p)).collect();
-                for (pin, r) in pins {
-                    if let Some(p) = ports.remove(pin) {
-                        check.compare_direction(*r, pin, "in", p.direction);
-                        check.compare_width(*r, pin, Some(1), defaults.width(&p.ty));
-                    } else {
-                        check.issue(
-                            "unknown-port",
-                            *r,
-                            format!("Unknown BVI clock/reset pin {pin}"),
-                        );
-                    }
-                }
-                if pins.is_empty() || pins.len() != target.ports.len() {
-                    check.unknown(
-                        e.range,
-                        "Only explicit BVI clock/reset pins can be verified".into(),
-                    );
-                }
-            } else if let Some(call) = self.calls.get(&i) {
-                if components.len() > 1 {
-                    check.unknown(e.range, "Ambiguous component declaration".into());
-                } else {
-                    check =
-                        call.check(e.range, parent, caller, signals, components.first(), target);
-                }
-            }
-            let env = check.values.take().unwrap_or_else(|| Values {
-                vhdl: target.vhdl,
-                ..Values::default()
-            });
-            values
-                .entry(child)
-                .and_modify(|existing| existing.names.retain(|k, v| env.names.get(k) == Some(v)))
-                .or_insert(env);
-            if report {
-                summary.record(Some(i), e.source, check);
-            }
-        }
+        self.elaborate(g, input, model, &mut summary)?;
         summary.interface_checks.sort_by_key(|c| c.edge);
         summary.interface_status = if summary
             .interface_diagnostics
@@ -547,6 +450,7 @@ impl Index {
         {
             "mismatch"
         } else if !summary.interface_diagnostics.is_empty()
+            || !summary.elaboration.issues.is_empty()
             || !input.issues.is_empty()
             || input.sources.is_empty()
         {

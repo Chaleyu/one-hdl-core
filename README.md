@@ -29,6 +29,7 @@ python3 crates/hdl-lsp/tests/diagnostics_smoke.py
 python3 crates/hdl-lsp/tests/compilers_smoke.py
 python3 crates/hdl-lsp/tests/design_smoke.py
 python3 crates/hdl-lsp/tests/interfaces_smoke.py
+python3 crates/hdl-lsp/tests/semantics_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -206,12 +207,11 @@ Ordinary `--design` retains its original exit behavior.
   VHDL formal names fold ASCII case. Component declarations match RTL names
   exactly. Unconnected inputs are interface warnings even when a tool permits
   them. Output ports may be left open.
-* Integer expressions support decimal literals, names, parentheses and
-  checked `+ - * /`. Only values shared across incoming instances propagate.
-  Widths that depend on unsupported expressions, wildcards or conflicting
-  values produce informational findings. Package-defined components,
-  complex types, macro expansion, per-instance elaboration and full language
-  conversion rules remain outside the checker.
+* Each reachable instance has its own parameter environment. Multiple
+  checks can share a structural edge. Use `path` to tell them apart.
+  Unsupported expressions and wildcards produce informational findings.
+  Package-defined components and full language conversion rules still
+  require a compiler.
 
 ### BSC output
 
@@ -240,6 +240,78 @@ in transitive packages, flags or tool versions. Regenerate independently
 before accepting a new baseline. Run the [protocol test](crates/hdl-lsp/tests/interfaces_smoke.py)
 with `ONE_HDL_TEST_COMPILERS=1` and BSC on PATH or set `ONE_HDL_BSC` to its
 absolute path to exercise a fresh build.
+
+## Instance elaboration and semantic queries (development)
+
+Build the unified server with `cargo build --locked --bins`. Try the
+[parameterized SV example](fixtures/semantics) from the repository root.
+
+```sh
+(cd fixtures/semantics && ../../target/debug/one-hdl-lsp --design)
+(cd fixtures/semantics-vhdl && ../../target/debug/one-hdl-lsp --design)
+(cd fixtures/semantics-bsv && ../../target/debug/one-hdl-lsp --design)
+```
+
+The SV example imports a package, reads a header and uses a loop index
+inside a macro argument. The same module has two distinct invocations.
+
+| Instance | WIDTH | ADDR | Packed packet | Selected branch |
+|---|---:|---:|---:|---|
+| `top.lanes[0].u_lane` | 4 | 2 | 5 bits | `small_width.low` |
+| `top.lanes[1].u_lane` | 8 | 3 | 9 bits | `large_width.high` |
+
+### Reading the design report
+
+The existing `nodes` and `edges` describe source structure including generate
+alternatives. For the active static expansion use the additional fields
+below. They are available from `--design` and `OneHDL/design`. The server
+advertises `OneHDLElaboration`, `OneHDLTypes`, `OneHDLPreprocessor` and
+`OneHDLSemantics`, all at revision 1.
+
+* `elaboration.instances` holds the path, node index, incoming edge,
+  evaluated integers and known layouts of each instance. The configured
+  top takes priority over inferred roots. BSV exports can also be roots
+  for BVI verification. SV and VHDL static if, case and bounded loop
+  branches use the caller's values. Inspect `elaboration.issues` for
+  unresolved constants, cycles, ambiguous architectures and limits.
+  The evaluator uses checked, bounded integers. Four-state arithmetic,
+  arbitrary precision, recursive specialization and arbitrary constant
+  functions require a compiler.
+* `elaboration.typeDiagnostics` records potential truncation, extension,
+  signedness changes and array shape differences in simple assignments.
+  Layouts contain element or packed `bits`, `signed` and `unpacked` lengths.
+  Unknown layouts are omitted. These findings are advisory and do not
+  control the interface check exit code.
+* `preprocessing` lists each SV source's inactive lines, transitive include
+  indices and macro use/definition locations. Columns are zero-based UTF-16.
+  Only headers available in the selected project snapshot can be read.
+  Header macros and file-level declarations are supported. Arbitrary
+  statement splicing, token pasting and stringification are unsupported.
+  On preprocessing errors the original text is retained for structural
+  recovery. Check `issues` before relying on any recovered result.
+* `semantics.scopes`, `symbols` and `references` are indexed within one
+  snapshot. Use a symbol's scope to find its source. References preserve
+  all candidates on ambiguous lookup. Resolution covers lexical names,
+  package imports and structural instance targets. It does not implement
+  overload resolution, full inheritance or arbitrary hierarchical paths.
+
+Use repeatable `--define NAME=VALUE` to override the active design's SV
+macros. By default each source begins with project defines. Use
+`--single-unit` to share macro state across non-header SV sources in
+project order. LSP equivalents are `defines` (a string array) and
+`singleUnit` (boolean). These read-only query options affect the snapshot
+digest and leave compiler invocation settings unchanged.
+
+For a focused lookup send `OneHDL/semantic` with the same project options,
+`uri`, UTF-16 `position` and optionally the previous `snapshotDigest`.
+A stale digest or a file outside the selected input is rejected. The
+response includes `state`, `definitions`, unambiguous `references` and
+the current digest. Symbol IDs cannot be reused across snapshots.
+No request applies edits or starts an external compiler.
+
+The [protocol test](crates/hdl-lsp/tests/semantics_smoke.py) exercises all
+three fixtures. Set `ONE_HDL_TEST_COMPILERS=1` to additionally compile them
+using Slang, GHDL and BSC on PATH or their absolute-path overrides.
 
 ## External tools (development)
 

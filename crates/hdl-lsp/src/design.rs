@@ -1,5 +1,6 @@
 //! Read-only mixed-language design queries over immutable editor and disk snapshots.
 mod interfaces;
+pub(crate) mod semantic;
 use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
 use hdl_core::Document;
 use hdl_project::{
@@ -26,6 +27,10 @@ pub(super) struct Query {
     root_uri: Url,
     xpr: Option<PathBuf>,
     target: Option<String>,
+    #[serde(default)]
+    defines: Vec<String>,
+    #[serde(default)]
+    single_unit: bool,
 }
 
 #[derive(Serialize)]
@@ -36,6 +41,9 @@ pub struct Report {
     #[serde(flatten)]
     input: ProjectInput,
     bsv_defines: Vec<String>,
+    preprocessing: Vec<hdl_preprocessor::Unit>,
+    single_unit: bool,
+    semantics: hdl_semantic::Model,
     source_uris: Vec<Url>,
     input_digest: String,
     snapshot_digest: String,
@@ -56,6 +64,8 @@ fn uri(path: &Path) -> io::Result<Url> {
 
 #[derive(Default)]
 struct Context {
+    defines: Vec<String>,
+    single_unit: bool,
     roots: Vec<PathBuf>,
     sv: Option<ProjectInput>,
     buffers: BTreeMap<Url, Buffer>,
@@ -78,8 +88,27 @@ impl Buffer {
 }
 
 pub fn inspect_design(root: &Path, xpr: Option<PathBuf>, target: &str) -> io::Result<Report> {
+    inspect_configured_design(root, xpr, target, vec![], false)
+}
+pub fn inspect_configured_design(
+    root: &Path,
+    xpr: Option<PathBuf>,
+    target: &str,
+    defines: Vec<String>,
+    single_unit: bool,
+) -> io::Result<Report> {
     let root = root.canonicalize()?;
-    build(&root, &root, xpr, target, Context::default())
+    build(
+        &root,
+        &root,
+        xpr,
+        target,
+        Context {
+            defines,
+            single_unit,
+            ..Context::default()
+        },
+    )
 }
 
 fn build(
@@ -127,6 +156,17 @@ fn build(
             .iter()
             .any(|r| r != root && r.starts_with(root) && root.join(&s.path).starts_with(r))
     });
+    if ctx
+        .defines
+        .iter()
+        .any(|v| v.contains(['\n', '\r', '\0']) || v.starts_with('=') || v.is_empty())
+    {
+        return Err(invalid("Invalid macro definition"));
+    }
+    input.defines.extend(ctx.defines);
+    if input.defines.iter().map(String::len).sum::<usize>() > 65536 || input.defines.len() > 4096 {
+        return Err(invalid("Too many project macros"));
+    }
     let paths: Vec<_> = input
         .sources
         .iter()
@@ -134,12 +174,16 @@ fn build(
         .collect();
     let sources = hdl_tools::read_files(root, &paths)?;
     let mut graph = Hierarchy::default();
+    let mut semantics = hdl_semantic::Model::default();
+    let mut files = Vec::new();
+    let mut preprocessing = vec![];
     let mut index = interfaces::Index::default();
     let mut source_uris = vec![];
     let mut open_versions = BTreeMap::new();
     let mut disk = Sha256::new();
     disk.update(graph::configuration(&input));
     disk.update(serde_json::to_vec(&bsv_defines)?);
+    disk.update([u8::from(ctx.single_unit)]);
     index.load_baseline(root, &mut disk)?;
     let mut live = disk.clone();
     let mut remaining = MAX_TOTAL;
@@ -171,15 +215,66 @@ fn build(
             index.dirty.insert(id);
         }
         index.hashes.push(format!("{:x}", Sha256::digest(text)));
-        match Family::source(&source.path) {
+        files.push(text.to_owned());
+    }
+    let members: BTreeMap<_, _> = paths
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| Family::source(p) == Some(Family::Verilog))
+        .map(|(i, p)| (root.join(p), i))
+        .collect();
+    let resolve = |id: usize, name: &str| {
+        graph::include_paths(root, &input.include_dirs, &root.join(&paths[id]), name)
+            .find_map(|p| members.get(&p).copied())
+    };
+    let mut shared = hdl_preprocessor::Context::new(&input.defines);
+    let mut expanded = 0usize;
+    for (id, text) in files.iter().enumerate() {
+        let path = &paths[id];
+        let library = input.sources[id].library_name();
+        match Family::source(path) {
             Some(Family::Verilog) => {
-                let (doc, _) = Document::<Verilog>::parse(text.to_owned(), 0)
+                let mut local;
+                let pp = if ctx.single_unit && !input.sources[id].is_header() {
+                    &mut shared
+                } else {
+                    local = hdl_preprocessor::Context::new(&input.defines);
+                    &mut local
+                };
+                let mut unit = pp.process(id, &files, &resolve);
+                let mut columns = hdl_core::ColumnMap::default();
+                let active = if unit.issues.is_empty() {
+                    for e in &unit.expansions {
+                        columns
+                            .entry(e.line)
+                            .or_default()
+                            .push(hdl_core::ColumnEdit {
+                                expanded: e.expanded,
+                                original: e.original,
+                            });
+                    }
+                    std::mem::take(&mut unit.text)
+                } else {
+                    for issue in &unit.issues {
+                        input.issues.push(format!("{}: {issue}", path.display()));
+                    }
+                    text.clone()
+                };
+                expanded += active.len();
+                if expanded > MAX_TOTAL * 2 {
+                    return Err(invalid("Preprocessed design too large"));
+                }
+                preprocessing.push(unit);
+                let (doc, _) = Document::<Verilog>::parse_mapped(active, columns)
                     .ok_or_else(|| invalid("SV parse failed"))?;
                 if doc.source().has_errors() {
                     input
                         .issues
-                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                        .push(format!("Incomplete syntax: {}", path.display()));
                 }
+                semantics
+                    .add(id, "sv", library, doc.source())
+                    .map_err(invalid)?;
                 add_sv(&mut graph, id, doc.analysis, &mut index, text);
             }
             Some(Family::Vhdl) => {
@@ -188,8 +283,11 @@ fn build(
                 if doc.source().has_errors() {
                     input
                         .issues
-                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                        .push(format!("Incomplete syntax: {}", path.display()));
                 }
+                semantics
+                    .add(id, "vhdl", library, doc.source())
+                    .map_err(invalid)?;
                 add_vhdl(&mut graph, id, doc.analysis, &mut index);
             }
             Some(Family::Bsv) => {
@@ -198,8 +296,11 @@ fn build(
                 if doc.source().has_errors() {
                     input
                         .issues
-                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                        .push(format!("Incomplete syntax: {}", path.display()));
                 }
+                semantics
+                    .add(id, "bsv", library, doc.source())
+                    .map_err(invalid)?;
                 add_bsv(&mut graph, id, doc.analysis.design, &mut index);
             }
             None => return Err(invalid("Unknown source language")),
@@ -209,6 +310,16 @@ fn build(
         }
     }
     graph.resolve(&mut input)?;
+    for unit in &preprocessing {
+        graph.file_dependencies[unit.source].extend(&unit.includes);
+    }
+    let headers = preprocessing
+        .iter()
+        .flat_map(|u| u.includes.iter().map(|i| (u.source, *i)))
+        .collect::<Vec<_>>();
+    semantics.headers(&headers).map_err(invalid)?;
+    let interfaces = index.finish(&graph, &input, &mut semantics)?;
+    semantic::bind(&graph, &mut semantics);
     let complete = !input.sources.is_empty()
         && input.issues.is_empty()
         && graph.cycles.is_empty()
@@ -216,7 +327,10 @@ fn build(
     Ok(Report {
         root_uri: uri(editor)?,
         xpr: xpr.map(|p| graph::relative(root, &p)),
-        interfaces: index.finish(&graph, &input)?,
+        interfaces,
+        semantics,
+        preprocessing,
+        single_unit: ctx.single_unit,
         input,
         bsv_defines,
         source_uris,
@@ -298,6 +412,7 @@ fn add_vhdl(g: &mut Hierarchy, id: usize, v: Vhdl, index: &mut interfaces::Index
         n.owner = Some(a.entity.clone());
         g.nodes.push(n);
         for i in &a.instances {
+            index.direct(g.edges.len(), i);
             let mut edge = Edge::new(id, from, "entity", i.entity.clone(), i.entity_range);
             edge.library = i.library.clone();
             edge.instance = Some(i.name.clone());
@@ -358,6 +473,8 @@ impl Backend {
             .ok_or_else(|| Error::invalid_params("Unregistered root"))?;
         let editor = project.editor_root(&root).to_owned();
         let mut ctx = Context {
+            defines: q.defines,
+            single_unit: q.single_unit,
             roots: project.roots.clone(),
             sv: project
                 .inputs
@@ -470,6 +587,8 @@ impl Backend {
                 root_uri,
                 xpr: None,
                 target: None,
+                defines: vec![],
+                single_unit: false,
             })
             .await
             .map(|r| r.calls(item, incoming))
@@ -517,6 +636,8 @@ impl Backend {
                 root_uri,
                 xpr: None,
                 target: None,
+                defines: vec![],
+                single_unit: false,
             })
             .await
             .ok()?;

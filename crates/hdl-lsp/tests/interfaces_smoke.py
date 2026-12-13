@@ -67,7 +67,7 @@ def mappings(root):
     change(bridge,"W-1 downto","W downto","width")
     change(bridge,"positive := 4","positive",status="matched")
     change(bridge,"W => WIDTH","W => 4","width")
-    change(top,"endmodule","Bridge #(.WIDTH(4)) second(.D(4'b0000),.Q()); endmodule","unverified",status="partial")
+    change(top,"endmodule","Bridge #(.WIDTH(4)) second(.D(4'b0000),.Q()); endmodule",status="matched")
     change(leaf," W = 8"," SIZE = 8","unknown-parameter")
     change(leaf," dout"," other","unknown-port","missing-port")
     change(leaf,"input logic","output logic","direction")

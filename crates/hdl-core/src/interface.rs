@@ -1,10 +1,10 @@
 //! Static checks at a single instance boundary. All actuals are evaluated
 //! in the caller. Only a resolved formal can introduce a child binding.
-mod value;
+
+use hdl_types::key;
+pub use hdl_types::Values;
 use lsp_types::Range;
 use std::collections::{BTreeMap, BTreeSet};
-use value::key;
-pub use value::Values;
 
 #[derive(Clone)]
 pub struct Actual {
@@ -27,6 +27,8 @@ pub struct Contract {
     pub vhdl: bool,
     pub parameters: Vec<Formal>,
     pub ports: Vec<Formal>,
+    pub aliases: BTreeMap<String, String>,
+    pub constants: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -161,16 +163,22 @@ impl Check {
 }
 
 impl Contract {
+    pub fn locals(&self, env: &mut Values) {
+        env.aliases.extend(self.aliases.clone());
+        env.resolve_constants(&self.constants);
+    }
     pub fn defaults(&self) -> Values {
         let mut env = Values {
             vhdl: self.vhdl,
             ..Values::default()
         };
+        self.locals(&mut env);
         for p in &self.parameters {
             if let Some(value) = p.default.as_ref().and_then(|s| env.eval(s)) {
                 env.names.insert(key(&p.name, self.vhdl), value);
             }
         }
+        self.locals(&mut env);
         env
     }
 }
@@ -218,6 +226,7 @@ impl Call {
             vhdl: decl.vhdl,
             ..Values::default()
         };
+        decl.locals(&mut env);
         for p in &decl.parameters {
             let name = normalize(&p.name);
             let a = params.get(&name).filter(|a| !is_open(a, self.vhdl));
@@ -314,6 +323,11 @@ impl Call {
                 }
             }
         }
+        if component.is_some() {
+            target.locals(&mut target_env);
+        } else {
+            target.locals(&mut env);
+        }
         let resolved = if component.is_some() {
             &target_env
         } else {
@@ -328,6 +342,10 @@ impl Call {
                 inputs.insert(key(&f.name, self.vhdl), (&f.ty, f.direction));
             }
         }
+        let vars = inputs
+            .iter()
+            .filter_map(|(k, (ty, _))| caller.layout(ty).map(|l| (k.clone(), l)))
+            .collect();
         let mut unmatched: BTreeMap<_, _> = target.ports.iter().map(|p| (&p.name, p)).collect();
         for p in &decl.ports {
             let Some(real) = unmatched.remove(&p.name) else {
@@ -374,7 +392,15 @@ impl Call {
                 a.range,
                 &p.name,
                 expected,
-                actual.and_then(|(ty, _)| caller.width(ty)).or(literal),
+                actual
+                    .and_then(|(ty, _)| caller.width(ty))
+                    .or(literal)
+                    .or_else(|| {
+                        caller
+                            .infer(&a.expression, &vars)
+                            .filter(|l| l.unpacked.is_empty())
+                            .map(|l| l.bits)
+                    }),
             );
         }
         for p in unmatched.values() {

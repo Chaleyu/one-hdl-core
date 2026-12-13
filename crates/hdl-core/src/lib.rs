@@ -161,7 +161,14 @@ pub struct Document<A> {
     pub analysis: A,
     pub symbols: Vec<DocumentSymbol>,
 }
+#[derive(Clone)]
+pub struct ColumnEdit {
+    pub expanded: [u32; 2],
+    pub original: [u32; 2],
+}
+pub type ColumnMap = BTreeMap<u32, Vec<ColumnEdit>>;
 pub struct Source {
+    columns: ColumnMap,
     version: i32,
     text: String,
     lines: Vec<usize>,
@@ -222,18 +229,31 @@ impl Source {
         }
     }
 
-    fn position(&self, p: Point) -> Position {
+    pub fn root(&self) -> Node<'_> {
+        self.tree.root_node()
+    }
+    fn position(&self, p: Point, end: bool) -> Position {
         let start = self.lines[p.row];
-        Position::new(
-            p.row as u32,
-            self.text[start..start + p.column].encode_utf16().count() as u32,
-        )
+        let row = p.row as u32;
+        let col = self.text[start..start + p.column].encode_utf16().count() as u32;
+        if let Some(edits) = self.columns.get(&row) {
+            for edit in edits.iter().rev() {
+                let [a, b] = edit.expanded;
+                if col >= b {
+                    return Position::new(row, edit.original[1] + col - b);
+                }
+                if col >= a {
+                    return Position::new(row, edit.original[usize::from(end && col > a)]);
+                }
+            }
+        }
+        Position::new(row, col)
     }
 
     pub fn range(&self, n: Node<'_>) -> Range {
         Range::new(
-            self.position(n.start_position()),
-            self.position(n.end_position()),
+            self.position(n.start_position(), false),
+            self.position(n.end_position(), true),
         )
     }
 
@@ -260,15 +280,19 @@ impl<A: Analysis> Document<A> {
         self.source.version
     }
     pub fn parse(text: String, version: i32) -> Option<(Self, Vec<Diagnostic>)> {
-        Self::analyze(text, version, None)
+        Self::analyze(text, version, None, ColumnMap::default())
     }
 
+    /// Read-only transformed buffer. AST slices remain expanded, ranges point to the original spelling.
+    pub fn parse_mapped(text: String, columns: ColumnMap) -> Option<(Self, Vec<Diagnostic>)> {
+        Self::analyze(text, 0, None, columns)
+    }
     pub fn change(
         &self,
         changes: Vec<TextDocumentContentChangeEvent>,
         version: i32,
     ) -> Option<(Self, Vec<Diagnostic>)> {
-        if version <= self.source.version || changes.is_empty() {
+        if !self.source.columns.is_empty() || version <= self.source.version || changes.is_empty() {
             return None;
         }
         let mut text = self.source.text.clone();
@@ -306,10 +330,15 @@ impl<A: Analysis> Document<A> {
             }
             text.replace_range(start..end, &change.text);
         }
-        Self::analyze(text, version, tree.as_ref())
+        Self::analyze(text, version, tree.as_ref(), ColumnMap::default())
     }
 
-    fn analyze(text: String, version: i32, old: Option<&Tree>) -> Option<(Self, Vec<Diagnostic>)> {
+    fn analyze(
+        text: String,
+        version: i32,
+        old: Option<&Tree>,
+        columns: ColumnMap,
+    ) -> Option<(Self, Vec<Diagnostic>)> {
         let tree = PARSER.with(|parser| {
             let mut parser = parser.borrow_mut();
             let language = A::language();
@@ -321,6 +350,7 @@ impl<A: Analysis> Document<A> {
             parser.parse(&text, old)
         })?;
         let mut source = Source {
+            columns,
             has_errors: tree.root_node().has_error(),
             version,
             lines: lines(&text),

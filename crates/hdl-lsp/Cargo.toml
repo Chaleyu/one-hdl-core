@@ -23,3 +23,7 @@ hdl-tcl = { path = "../hdl-tcl" }
 hdl-vhdl = { path = "../hdl-vhdl" }
 hdl-verilog = { path = "../hdl-verilog" }
 sha2 = "0.10"
+hdl-elab = { path = "../hdl-elab" }
+hdl-types = { path = "../hdl-types" }
+hdl-preprocessor = { path = "../hdl-preprocessor" }
+hdl-semantic = { path = "../hdl-semantic" }
