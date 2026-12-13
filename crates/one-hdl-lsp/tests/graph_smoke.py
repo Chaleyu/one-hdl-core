@@ -31,7 +31,11 @@ def run(root):
 
     try:
         info = request("initialize", rootUri=root.as_uri(), capabilities={})
-        assert info["capabilities"]["experimental"]["OneHDLProject"] == 1
+        advertised = info["capabilities"]["experimental"]
+        cli = json.loads(subprocess.check_output([BIN, "--capabilities"]))
+        assert advertised == cli["experimental"]
+        assert advertised["OneHDLProject"] == advertised["OneHDLStructure"] == 1
+        assert subprocess.check_output([BIN, "--version"], text=True).strip() == "one-hdl-lsp " + cli["version"]
         notify("initialized")
         uri = (root / "rtl/子 🚀.sv").as_uri()
         assert symbols(uri) is None

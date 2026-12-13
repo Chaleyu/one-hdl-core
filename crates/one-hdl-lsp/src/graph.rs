@@ -434,7 +434,7 @@ pub fn report(
     affected.extend(closure(&reverse, changed));
     affected.retain(|uri| members.contains(uri));
     cache.reverse = reverse;
-    json!({"schema":1,"revision":input.revision,"rootUri":Url::from_file_path(root).unwrap(),
+    json!({"schema":crate::PROJECT_SCHEMA,"revision":input.revision,"rootUri":Url::from_file_path(root).unwrap(),
         "target":input.target,"top":input.top,"sources":input.sources,"includeDirs":input.include_dirs,
         "defines":input.defines,"openVersions":open,"inputDigest":format!("{:x}",hash.finalize()),
         "completeness":if issues.is_empty(){"complete"}else{"partial"},"issues":issues,

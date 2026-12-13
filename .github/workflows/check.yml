@@ -26,8 +26,48 @@ jobs:
       - run: python crates/one-hdl-lsp/tests/structure_smoke.py
       - run: python crates/one-hdl-lsp/tests/graph_smoke.py
       - run: python scripts/build.py target/one-hdl
+      - run: python scripts/archive.py target/one-hdl one-hdl-core
       - uses: actions/upload-artifact@v4
         with:
           name: one-hdl-core-${{ matrix.os }}
-          path: target/one-hdl/
           if-no-files-found: error
+          path: |
+            target/one-hdl-core-*.tar.gz
+            target/one-hdl-core-*.tar.gz.sha256
+
+  prerelease:
+    needs: test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: release
+      - name: Publish verified native servers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          version=${GITHUB_REF_NAME#v}
+          for host in aarch64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            asset="one-hdl-core-$version-$host.tar.gz"
+            test "$(sha256sum "$asset")" = "$(cat "$asset.sha256")"
+          done
+          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+              --title "One HDL Core $GITHUB_REF_NAME" --notes "Native one-hdl-lsp with schema 1, license notices and a verified manifest. See the README at this tag for installation and rollback. Remote SSH and WSL host validation is pending." ./*.tar.gz ./*.sha256
+          fi
+          gh api "repos/$GH_REPO/releases/tags/$GITHUB_REF_NAME" > ../published.json
+          jq -e '.prerelease and (.draft | not) and (.assets | length == 6)' ../published.json
+          for file in *.tar.gz *.sha256; do
+            digest=$(sha256sum "$file" | cut -d ' ' -f 1)
+            jq -e --arg name "$file" --arg digest "sha256:$digest" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)' ../published.json
+          done

@@ -1,8 +1,11 @@
 mod bsv;
 mod graph;
 mod project;
+const STRUCTURE_SCHEMA: u32 = 1;
+const PROJECT_SCHEMA: u32 = 1;
+
 pub fn capabilities() -> serde_json::Value {
-    serde_json::json!({"OneHDLStructure":1,"OneHDLProject":1})
+    serde_json::json!({"OneHDLStructure":STRUCTURE_SCHEMA,"OneHDLProject":PROJECT_SCHEMA})
 }
 /// Read the same disk snapshot as a standard client, without launching tools.
 pub fn inspect(
@@ -175,7 +178,7 @@ impl Backend {
             .root(&q.root_uri)
             .ok_or_else(|| tower_lsp::jsonrpc::Error::invalid_params("Unregistered root"))?;
         if let Some(input) = q.input {
-            if input.schema != 1
+            if input.schema != PROJECT_SCHEMA
                 || !matches!(input.target.as_str(), "design" | "simulation")
                 || input.sources.len() > 10000
                 || project
@@ -219,7 +222,7 @@ impl Backend {
             return Ok(serde_json::Value::Null);
         };
         Ok(serde_json::json!({
-            "schema": 1, "version": doc.version(), "uri": params.uri,
+            "schema": STRUCTURE_SCHEMA, "version": doc.version(), "uri": params.uri,
             "hasErrors": doc.source().has_errors(), "modules": doc.analysis.modules.iter().filter(|m|m.kind=="module").collect::<Vec<_>>(),
             "interfaces": doc.analysis.modules.iter().filter(|m|m.kind=="interface").collect::<Vec<_>>()
         }))

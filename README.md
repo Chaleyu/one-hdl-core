@@ -19,6 +19,23 @@ python3 scripts/build.py target/staged
 
 The staging command produces a host-native executable, SHA-256 metadata and license notices. It does not install software. Zed looks for `one-hdl-lsp` on PATH and can use `bsv-lsp` for Bluespec. VS Code stages the native binary for its extension host.
 
+## 1.0.0 compatibility and rollback
+
+The GitHub pre-release includes the native server, manifest and dependency
+notices. Compare the archive SHA-256 with the companion file, then extract
+the archive for your host. Run `one-hdl-lsp --version` and
+`one-hdl-lsp --capabilities` before switching clients. Keep the previous
+directory and the corresponding editor build together for rollback.
+
+During 1.x, `OneHDL/structure` and `OneHDL/project` retain schema 1, their
+method names, required fields, data types, units and field meanings. New
+optional fields may be ignored. A breaking change requires a new schema
+and major release. Negotiate both capabilities independently. Missing or
+unsupported schemas disable the corresponding operation. Reject stale
+document versions, root revisions and mismatched URIs. Never infer write
+permission from structural results. Editor releases pin the exact tested
+Core revision even when the wire format is compatible.
+
 ## Protocol
 
 The server uses LSP over stdio. The unified server supports incremental document sync, document and workspace symbols, module definitions and references, instance navigation via call hierarchy, hover, completion and connecting empty instance port lists. The separate BSV entry point retains its original behavior.
