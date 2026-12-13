@@ -1,7 +1,8 @@
 //! Bind one compiler invocation to the same immutable documents used by the graph.
 use super::{disk_project, graph, tools, Backend, Mode, Project, Verilog, Workspace};
 use hdl_core::Document;
-use hdl_tools::{ProjectInput, Report, Source, Tool};
+mod packages;
+use hdl_tools::{Family, ProjectInput, Report, Source, Tool};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
 use tower_lsp::{
@@ -30,7 +31,7 @@ pub struct ProjectReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Evidence {
+pub(super) struct Evidence {
     root_uri: Url,
     #[serde(flatten)]
     input: ProjectInput,
@@ -41,7 +42,33 @@ struct Evidence {
 
 struct Snapshot {
     evidence: Evidence,
-    documents: Vec<(Url, Arc<Document<Verilog>>)>,
+    documents: Vec<(Url, Text)>,
+}
+
+enum Text {
+    Sv(Arc<Document<Verilog>>),
+    Vhdl(Arc<Document<super::Vhdl>>),
+    Bsv(Arc<Document<super::Bsv>>),
+    Disk(String),
+}
+impl Text {
+    fn text(&self) -> &str {
+        match self {
+            Self::Sv(d) => d.source().text(),
+            Self::Bsv(d) => d.source().text(),
+            Self::Vhdl(d) => d.source().text(),
+            Self::Disk(s) => s,
+        }
+    }
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Sv(a), Self::Sv(b)) => Arc::ptr_eq(a, b),
+            (Self::Vhdl(a), Self::Vhdl(b)) => Arc::ptr_eq(a, b),
+            (Self::Bsv(a), Self::Bsv(b)) => Arc::ptr_eq(a, b),
+            (Self::Disk(a), Self::Disk(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -74,7 +101,7 @@ impl Snapshot {
                 return Err(invalid("Project snapshot exceeds tool limits"));
             }
             remaining -= len;
-            documents.push((uri, doc.clone()));
+            documents.push((uri, Text::Sv(doc.clone())));
             if !unit.is_header() {
                 libraries.insert(unit.library_name());
                 if let Some(top) = &input.top {
@@ -116,7 +143,7 @@ impl Snapshot {
                 .sources
                 .iter()
                 .zip(&self.documents)
-                .map(|(unit, (uri, doc))| (unit.path.as_str(), uri, doc.source().text())),
+                .map(|(unit, (uri, doc))| (unit.path.as_str(), uri, doc.text())),
         )
     }
 
@@ -128,7 +155,7 @@ impl Snapshot {
             .zip(&self.documents)
             .map(|(unit, (_, doc))| Source {
                 path: unit.path.clone().into(),
-                text: doc.source().text().to_owned(),
+                text: doc.text().to_owned(),
             })
             .collect();
         hdl_tools::run_project(tool, input, sources, &self.evidence.default_library).await
@@ -137,8 +164,12 @@ impl Snapshot {
 
 pub async fn compile_project(root: &Path, tool: Tool) -> io::Result<ProjectReport> {
     let root = root.canonicalize()?;
-    let (project, index) = disk_project(&root)?;
-    let snapshot = Snapshot::capture(&root, &project, &index)?;
+    let snapshot = if tool.family() == Family::Verilog {
+        let (project, index) = disk_project(&root)?;
+        Snapshot::capture(&root, &project, &index)?
+    } else {
+        packages::read(&root, &root, &[], tool)?.capture(None)?
+    };
     let report = snapshot.execute(tool).await?;
     Ok(ProjectReport {
         editor_diagnostics: snapshot.report_items(&report),
@@ -177,15 +208,7 @@ impl Backend {
             .acquire()
             .await
             .map_err(|_| Error::internal_error())?;
-        let (root, snapshot) = {
-            let project = self.project.lock().await;
-            let root = project
-                .root(root_uri)
-                .ok_or_else(|| Error::invalid_params("Unregistered root"))?;
-            let snapshot = Snapshot::capture(&root, &project, &self.verilog.lock().unwrap())
-                .map_err(request_error)?;
-            (root, snapshot)
-        };
+        let snapshot = self.compiler_snapshot(root_uri, tool).await?;
         let evidence = &snapshot.evidence;
         if expected.is_some_and(|q| {
             q.revision != evidence.input.revision
@@ -198,23 +221,17 @@ impl Backend {
         }
         let report = snapshot.execute(tool).await.map_err(request_error)?;
         let result = snapshot.report_items(&report);
-        let project = self.project.lock().await;
-        let disk = project.digests();
-        let index = self.verilog.lock().unwrap();
-        if project.inputs.get(&root) != Some(&evidence.input)
-            || evidence
-                .input
-                .sources
-                .iter()
-                .zip(&snapshot.documents)
-                .any(|(unit, (uri, _))| {
-                    disk.get(uri).map(|(sha, _)| sha)
-                        != evidence.identity.source_digests.get(&unit.path)
-                })
-            || snapshot
+        let now = self
+            .compiler_snapshot(root_uri, tool)
+            .await
+            .map_err(|_| Error::invalid_params("Project changed during compilation"))?;
+        if now.evidence.input != evidence.input
+            || now.evidence.identity != evidence.identity
+            || now
                 .documents
                 .iter()
-                .any(|(uri, old)| !index.docs.get(uri).is_some_and(|now| Arc::ptr_eq(now, old)))
+                .zip(&snapshot.documents)
+                .any(|((uri, a), (old, b))| uri != old || !a.same(b))
         {
             return Err(Error::invalid_params("Project changed during compilation"));
         }

@@ -1,7 +1,7 @@
 //! Convert the compiler report once for both hosts. Only indexed members can
 //! receive diagnostics. Native line numbers start at one and LSP uses UTF-16.
 use super::{tools, Backend, Mode};
-use hdl_tools::{Report, Severity, Status, Tool};
+use hdl_tools::{Family, Report, Severity, Status, Tool};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -40,7 +40,13 @@ pub fn convert<'a>(
             .column
             .and_then(|n| n.checked_sub(1))
             .map(|v| v as usize)
-            .filter(|&n| report.tool == Tool::Slang && line.is_char_boundary(n));
+            .filter(|&n| {
+                (report.tool == Tool::Slang
+                    || (report.tool.family() != Family::Verilog
+                        && line.is_ascii()
+                        && !line.contains('\t')))
+                    && line.is_char_boundary(n)
+            });
         let start = byte.unwrap_or_else(|| line.len() - line.trim_start().len());
         let end = if byte.is_some() {
             start + line[start..].chars().next().map_or(0, char::len_utf8)
@@ -79,7 +85,7 @@ pub fn convert<'a>(
 pub struct State {
     tools: Vec<Tool>,
     syntax: BTreeMap<Url, (i32, Vec<Diagnostic>)>,
-    roots: BTreeMap<Url, Run>,
+    roots: BTreeMap<(Url, Family), Run>,
     serial: u64,
 }
 
@@ -99,8 +105,9 @@ impl State {
             .into_iter()
             .flatten()
         {
-            if let Ok(tool @ (Tool::Slang | Tool::Iverilog | Tool::Verilator)) =
-                serde_json::from_value::<Tool>(name.clone())
+            if let Ok(
+                tool @ (Tool::Slang | Tool::Iverilog | Tool::Verilator | Tool::Ghdl | Tool::Bsc),
+            ) = serde_json::from_value::<Tool>(name.clone())
             {
                 if tools::enabled(tool) && !self.tools.contains(&tool) {
                     self.tools.push(tool);
@@ -126,9 +133,9 @@ impl Backend {
     }
 
     // Serialize publishing and clearing so a late job cannot replace a newer view.
-    pub(super) async fn invalidate(&self, root: &Url) {
+    pub(super) async fn invalidate(&self, root: &Url, family: Family) {
         let mut state = self.publications.lock().await;
-        if let Some(run) = state.roots.remove(root) {
+        if let Some(run) = state.roots.remove(&(root.clone(), family)) {
             if let Some(job) = run.job {
                 job.abort();
             }
@@ -149,8 +156,11 @@ impl Backend {
         if !self.on_save.get().copied().unwrap_or(false) {
             return;
         }
+        let Some(family) = Family::source(Path::new(uri.path())) else {
+            return;
+        };
         if let Some(root) = self.sv_root(uri) {
-            self.invalidate(&root).await;
+            self.invalidate(&root, family).await;
         }
         let mut state = self.publications.lock().await;
         if let Some(item) = value {
@@ -161,18 +171,28 @@ impl Backend {
     }
 
     pub(super) async fn watched(&self, root: &Url, uri: &Url) {
+        let path = Path::new(uri.path());
+        let family = match path.file_name().and_then(|s| s.to_str()) {
+            Some("vhdl.f") => Family::Vhdl,
+            Some("bsv.f") => Family::Bsv,
+            _ if path.extension().is_some_and(|e| e == "f") => Family::Verilog,
+            _ => match Family::source(path) {
+                Some(f) => f,
+                None => return,
+            },
+        };
         let pending = self
             .publications
             .lock()
             .await
             .roots
-            .get(root)
+            .get(&(root.clone(), family))
             .and_then(|r| r.pending.clone());
         if pending.as_ref() == Some(uri) {
             // An editor save is often followed by a file watcher event.
             self.saved(uri.clone()).await;
         } else {
-            self.invalidate(root).await;
+            self.invalidate(root, family).await;
         }
     }
 
@@ -183,25 +203,41 @@ impl Backend {
         let Some(root) = self.sv_root(&uri) else {
             return;
         };
-        if !self.verilog.lock().unwrap().docs.contains_key(&uri) {
+        let Some(family) = Family::source(Path::new(uri.path())) else {
+            return;
+        };
+        let tools: Vec<_> = {
+            let state = self.publications.lock().await;
+            if !state.syntax.contains_key(&uri) {
+                return;
+            }
+            state
+                .tools
+                .iter()
+                .copied()
+                .filter(|t| t.family() == family)
+                .collect()
+        };
+        if tools.is_empty() {
             return;
         }
-        self.invalidate(&root).await;
+        self.invalidate(&root, family).await;
         let mut state = self.publications.lock().await;
         state.serial += 1;
         let serial = state.serial;
-        let tools = state.tools.clone();
         let server = self.clone();
-        let key = root.clone();
+        let key = (root.clone(), family);
         let pending = Some(uri.clone());
         let job = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            server.refresh(vec![uri.clone()]).await;
+            if family == Family::Verilog {
+                server.refresh(vec![uri.clone()]).await;
+            }
             let mut messages = Messages::new();
             let mut jobs = tokio::task::JoinSet::new();
             for tool in tools {
                 let server = server.clone();
-                let root = key.clone();
+                let root = key.0.clone();
                 let saved = uri.clone();
                 jobs.spawn(async move {
                     (
@@ -265,7 +301,7 @@ impl Backend {
             }
         });
         state.roots.insert(
-            root,
+            (root, family),
             Run {
                 serial,
                 pending,

@@ -54,8 +54,19 @@ impl Backend {
             ));
         }
         let _slot = SLOTS.acquire().await.map_err(|_| Error::internal_error())?;
+        match q.tool.family() {
+            hdl_tools::Family::Vhdl => Self::run_documents(q, &self.vhdl).await,
+            hdl_tools::Family::Bsv => Self::run_documents(q, &self.workspace).await,
+            hdl_tools::Family::Verilog => Self::run_documents(q, &self.verilog).await,
+        }
+    }
+
+    async fn run_documents<A: hdl_core::Analysis + Send + Sync>(
+        q: Request,
+        store: &std::sync::Mutex<hdl_core::Workspace<A>>,
+    ) -> Result<Value> {
         let snapshots = {
-            let workspace = self.verilog.lock().unwrap();
+            let workspace = store.lock().unwrap();
             let root = workspace
                 .owner(&q.documents[0].uri)
                 .ok_or_else(|| Error::invalid_params("No workspace root"))?;
@@ -79,7 +90,7 @@ impl Backend {
                     .docs
                     .get(&item.uri)
                     .filter(|d| d.version() == item.version)
-                    .ok_or_else(|| Error::invalid_params("Unknown or stale Verilog document"))?;
+                    .ok_or_else(|| Error::invalid_params("Unknown or stale HDL document"))?;
                 snapshots.push((path, doc.clone()));
             }
             snapshots
@@ -105,7 +116,7 @@ impl Backend {
             }
         })?;
         {
-            let workspace = self.verilog.lock().unwrap();
+            let workspace = store.lock().unwrap();
             for (item, (_, old)) in q.documents.iter().zip(&snapshots) {
                 if !workspace
                     .docs

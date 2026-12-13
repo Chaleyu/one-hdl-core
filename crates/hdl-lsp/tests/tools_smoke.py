@@ -108,7 +108,7 @@ def main(base):
     env = dict(os.environ, ONE_HDL_VERIBLE_SYNTAX=str(fake), ONE_HDL_VERIBLE_FORMAT=str(fake),
                ONE_HDL_LSP_TOOLS="", ONE_HDL_SLANG=str(base / "missing"), TEST_TOOL_STARTED=str(base / "started"))
     tools = cli(root, env, "--tools")["tools"]
-    assert {t["tool"] for t in tools} == IDS
+    assert {t["tool"] for t in tools} == IDS | {"ghdl","bsc"}
     assert cli(root, env, "--tool", "slang", "top.sv", code=2)["status"] == "unavailable"
     for args in [("unknown", "top.sv"), ("slang",), ("slang", "top.sv", "top.sv"),
                  ("slang", "script.tcl"), ("slang", "../other/top.sv"),

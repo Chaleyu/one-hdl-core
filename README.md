@@ -26,6 +26,7 @@ python3 crates/hdl-lsp/tests/tcl_smoke.py
 python3 crates/hdl-lsp/tests/tools_smoke.py
 python3 crates/hdl-lsp/tests/compile_smoke.py
 python3 crates/hdl-lsp/tests/diagnostics_smoke.py
+python3 crates/hdl-lsp/tests/compilers_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -111,12 +112,14 @@ Slang executable to compile both styles in `members_smoke.py`.
 ## External tools (development)
 
 [`hdl-tools`](crates/hdl-tools) runs a selected local program on explicit
-Verilog or SystemVerilog inputs. There is no installation step in Core.
+Verilog, SystemVerilog, VHDL or Bluespec SystemVerilog inputs. There is no installation step in Core.
 `--tools` lists executable names, override variables and resolved paths
 (`null` when missing) without running any of them.
 
 | ID | Executable | Purpose | Absolute path override |
 | --- | --- | --- | --- |
+| `ghdl` | `ghdl` | Analyze VHDL-2008 | `ONE_HDL_GHDL` |
+| `bsc` | `bsc` | Compile Bluespec packages | `ONE_HDL_BSC` |
 | `slang` | `slang` | Compile and elaborate SystemVerilog | `ONE_HDL_SLANG` |
 | `iverilog` | `iverilog` | Check compilation with `-g2012 -tnull` | `ONE_HDL_IVERILOG` |
 | `verilator` | `verilator` | Check with `--lint-only` | `ONE_HDL_VERILATOR` |
@@ -134,7 +137,7 @@ target/debug/one-hdl-lsp --tool verible-format fixtures/chisel/Counter.sv
 ```
 
 The CLI accepts ordered UTF-8 files under the current directory with suffix
-`.v`, `.vl`, `.vh`, `.sv` or `.svh`. Exit code 0 indicates success, 1 a
+`.v`, `.vl`, `.vh`, `.sv`, `.svh`, `.vhd`, `.vhdl` or `.bsv`. Exit code 0 indicates success, 1 a
 tool-reported failure and 2 invalid input or an execution problem. Request
 and I/O errors go to stderr. A completed request prints a JSON report.
 
@@ -148,7 +151,7 @@ Send `OneHDL/tool` with parameters like these to run one tool.
 {"tool":"slang","documents":[{"uri":"file:///demo/top.sv","version":3}]}
 ```
 
-All documents must be indexed Verilog sources under the same workspace
+All documents must match the tool and be indexed under the same workspace
 root. The server uses the current snapshots, including unsaved text, and
 rejects stale versions and edits during execution. The response includes
 `documents`. Recheck versions before displaying or applying any preview.
@@ -223,11 +226,58 @@ with regular sources. Incomplete inputs, unsupported library mappings and
 invalid option values are rejected before execution. Source syntax and
 unresolved design references can still be checked by the compiler.
 
+### GHDL and BSC projects
+
+From a trusted project root run `one-hdl-lsp --project-tool ghdl` or
+`one-hdl-lsp --project-tool bsc`. Each compiler reads only its own manifest.
+With no manifest, Core recursively selects that language's disk files in
+path order, excluding hidden entries, symlinks, build directories and nested
+workspace roots. Use a manifest when dependency order or membership matters.
+Each nonblank line is one root-relative source path or one of the directives
+below. Lines beginning with `#` are comments. Save the list before checking.
+Shell expansion, arbitrary flags and paths outside the root are rejected.
+
+A root-level `vhdl.f` specifies VHDL-2008 analysis order. The initial library
+is `work`. Each `-work` directive applies until the next one.
+
+```text
+-work util
+lib/defs.vhd
+-work work
+rtl/top.vhdl
+```
+
+GHDL analyzes successive groups with `-a` and a temporary library catalog.
+A root-level `bsv.f` lists Bluespec packages and optional global defines.
+
+```text
+-D WIDTH=8
+rtl/Top.bsv
+lib/Types.bsv
+```
+
+BSC uses `-u -sim` to compile packages, searching listed parent directories in
+first-use order and then the standard libraries. List imported source files
+explicitly. Generated objects, library catalogs and intermediate files stay
+in a per-run directory. Checks stop on a failed step and share the execution
+limits above. Core does not run simulation, synthesis or mixed-language
+elaboration. These lists select diagnostic inputs independently of the SV
+graph, editor build tasks and vendor project files.
+
+The unified server advertises `experimental.OneHDLCompilerProject = 1`.
+For an enabled compiler, request `OneHDL/compilerProject` with
+`{rootUri, tool}` to get the ordered input, open versions and digests.
+Pass its four snapshot fields and the same tool to `OneHDL/projectTool` as
+below. The revision is an opaque token. Core checks saved files, manifest
+options and live documents again before returning results. Run
+`ONE_HDL_TEST_COMPILERS=1 python3 crates/hdl-lsp/tests/compilers_smoke.py`
+with both compilers available to exercise CLI and LSP paths.
+
 ### Checking live snapshots
 
 The unified server advertises `experimental.OneHDLProjectTool = 1` and uses
 the same host allowlist and execution limits as [file checks](#external-tools-development).
-Read `OneHDL/project` first. Copy the four fields from its response and add
+For Verilog and SystemVerilog, read `OneHDL/project` first. Copy the four fields from its response and add
 the tool ID. For example, a client can send
 
 ```js
@@ -259,7 +309,9 @@ native checks with all three compilers, including Slang library resolution.
 The shared server advertises `experimental.OneHDLProjectDiagnostics = 1`.
 Every [project check](#project-compilation-development) adds `editorDiagnostics`
 to the report. Keys are indexed file URIs. Values are LSP diagnostics tagged
-`one-hdl/slang`, `one-hdl/iverilog` or `one-hdl/verilator`. Slang byte
+`one-hdl/slang`, `one-hdl/iverilog`, `one-hdl/verilator`, `one-hdl/ghdl` or
+`one-hdl/bsc`. GHDL and BSC use columns on ASCII lines without tabs and
+fall back to the original line elsewhere. Slang byte
 columns are converted to UTF-16. Icarus and Verilator messages use the
 non-whitespace portion of the source line because columns may be missing
 or refer to preprocessed text. Unmapped paths stay in the native report.
@@ -277,9 +329,9 @@ or refer to preprocessed text. Unmapped paths stay in the native report.
 
 Both modes default to off. Use only trusted projects. The processes run on
 the language server host. Select one provider for each compiler to avoid
-duplicate messages from independent language servers. Editing an SV input,
+duplicate messages from independent language servers. Editing a source file,
 closing a buffer, changing configuration or receiving a source watcher event
-invalidates the corresponding project results. Checks for other roots remain
+invalidates the corresponding project results. Checks for other roots and languages remain
 independent. The existing explicit file checks keep their original behavior.
 Run `ONE_HDL_TEST_TOOLS=1 python3 crates/hdl-lsp/tests/diagnostics_smoke.py`
 with Slang available to compare the two delivery modes.

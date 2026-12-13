@@ -1,4 +1,4 @@
-use crate::{diagnostics, Report, Status, Tool};
+use crate::{Report, Status, Tool};
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use std::{
     io,
@@ -43,6 +43,7 @@ pub(super) async fn execute(
     paths: &[PathBuf],
     limit: Duration,
 ) -> io::Result<()> {
+    report.exit_code = None;
     let mut command = CommandWrap::with_new(program, |cmd| {
         cmd.current_dir(dir)
             .args(report.tool.flags())
@@ -61,7 +62,7 @@ pub(super) async fn execute(
         Ok(child) => child,
         Err(e) => {
             report.status = Status::LaunchError;
-            report.stderr = e.to_string();
+            report.stderr.push_str(&e.to_string());
             return Ok(());
         }
     };
@@ -94,7 +95,14 @@ pub(super) async fn execute(
     } else {
         Status::Failed
     };
-    report.stderr = String::from_utf8_lossy(&err).into_owned();
+    if (report.stderr.len() + err.len()).max(report.stdout.len() + out.len())
+        > OUTPUT_LIMIT as usize
+    {
+        report.status = Status::OutputLimit;
+        report.exit_code = None;
+        return Ok(());
+    }
+    report.stderr.push_str(&String::from_utf8_lossy(&err));
     if report.tool == Tool::VeribleFormat {
         // A failing formatter can echo the original input to stdout.
         if status.success() {
@@ -104,8 +112,7 @@ pub(super) async fn execute(
             );
         }
     } else {
-        report.stdout = String::from_utf8_lossy(&out).into_owned();
+        report.stdout.push_str(&String::from_utf8_lossy(&out));
     }
-    report.diagnostics = diagnostics::collect(report.tool, &report.stdout, &report.stderr);
     Ok(())
 }

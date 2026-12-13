@@ -189,19 +189,18 @@ impl Cache {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
     #[serde(skip)]
-    config: Vec<u8>,
+    pub(super) config: Vec<u8>,
     pub input_digest: String,
     pub snapshot_digest: String,
     pub open_versions: BTreeMap<Url, i32>,
     pub source_digests: BTreeMap<String, String>,
 }
 
-// Preserve the v1 disk identity. The second hash uses the exact editor bytes.
-pub fn identity(root: &Path, input: &Input, index: &Workspace<Verilog>, disk: &Disk) -> Identity {
+pub(super) fn configuration(input: &Input) -> Vec<u8> {
     let units: Vec<_> = input
         .sources
         .iter()
@@ -224,6 +223,12 @@ pub fn identity(root: &Path, input: &Input, index: &Workspace<Verilog>, disk: &D
     if !libraries.is_empty() {
         config.extend(serde_json::to_vec(&libraries).unwrap());
     }
+    config
+}
+
+// Preserve the v1 disk identity. The second hash uses the exact editor bytes.
+pub fn identity(root: &Path, input: &Input, index: &Workspace<Verilog>, disk: &Disk) -> Identity {
+    let config = configuration(input);
     let mut hash = Sha256::new();
     hash.update(&config);
     let mut live = hash.clone();

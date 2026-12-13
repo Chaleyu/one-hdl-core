@@ -55,6 +55,7 @@ impl Unit {
 #[derive(Default)]
 pub(super) struct Invocation {
     pub args: Vec<PathBuf>,
+    pub steps: Vec<Vec<PathBuf>>,
     pub include_dirs: Vec<PathBuf>,
     pub library_map: String,
     pub iverilog_list: String,
@@ -85,17 +86,18 @@ impl ProjectInput {
         sources: &[Source],
         default_lib: &str,
     ) -> io::Result<Invocation> {
-        if !matches!(tool, Tool::Slang | Tool::Iverilog | Tool::Verilator) {
-            return Err(invalid(
-                "Project mode requires slang, iverilog or verilator",
-            ));
-        }
         if self.schema != 1
             || !matches!(self.target.as_str(), "design" | "simulation")
             || !self.issues.is_empty()
             || sources.len() != self.sources.len()
         {
             return Err(invalid("Incomplete or unsupported project configuration"));
+        }
+        if matches!(tool, Tool::Ghdl | Tool::Bsc) {
+            return self.package_steps(tool, sources);
+        }
+        if !matches!(tool, Tool::Slang | Tool::Iverilog | Tool::Verilator) {
+            return Err(invalid("Project mode requires a compiler"));
         }
         let mut invocation = Invocation::default();
         let args = &mut invocation.args;
@@ -213,6 +215,75 @@ impl ProjectInput {
         }
         args.extend(files);
         Ok(invocation)
+    }
+}
+
+impl ProjectInput {
+    // Keep command lines data-only. GHDL shares the library catalog directory
+    // across steps. BSC resolves imports in the ordered package search path.
+    fn package_steps(&self, tool: Tool, sources: &[Source]) -> io::Result<Invocation> {
+        if self.top.is_some()
+            || !self.include_dirs.is_empty()
+            || (tool == Tool::Ghdl && !self.defines.is_empty())
+        {
+            return Err(invalid("Unsupported package compiler options"));
+        }
+        let mut plan = Invocation {
+            include_dirs: vec![".one-hdl".into()],
+            ..Default::default()
+        };
+        let mut library = String::new();
+        let mut search = Vec::new();
+        let mut seen = HashSet::new();
+        for (unit, source) in self.sources.iter().zip(sources) {
+            if unit.library_file
+                || !literal_path(&unit.path)
+                || Path::new(&unit.path) != source.path
+                || unit.path.contains([':', '%'])
+                || source.path.starts_with(".one-hdl")
+            {
+                return Err(invalid("Invalid compiler source path or library file"));
+            }
+            let path = Path::new(".").join(&unit.path);
+            if tool == Tool::Ghdl {
+                let name = unit.library_name();
+                if unit.language != "vhdl"
+                    || !name.starts_with(|c: char| c.is_ascii_alphabetic())
+                    || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    || name.ends_with('_')
+                    || name.contains("__")
+                {
+                    return Err(invalid("Invalid VHDL library or language"));
+                }
+                if !library.eq_ignore_ascii_case(name) {
+                    library = name.to_ascii_lowercase();
+                    plan.steps.push(vec![format!("--work={library}").into()]);
+                }
+                plan.steps.last_mut().unwrap().push(path);
+            } else {
+                if unit.language != "bsv" || unit.library_name() != "work" {
+                    return Err(invalid("Invalid Bluespec language or library"));
+                }
+                let dir = path.parent().unwrap().to_string_lossy().replace('\\', "/");
+                if seen.insert(dir.clone()) {
+                    search.push(dir);
+                }
+                plan.steps.push(vec![path]);
+            }
+        }
+        if tool == Tool::Bsc {
+            search.push("%/Libraries".into());
+            plan.args.extend(["-p".into(), search.join(":").into()]);
+            for define in &self.defines {
+                if !identifier(define.split('=').next().unwrap())
+                    || define.chars().any(char::is_control)
+                {
+                    return Err(invalid("Invalid Bluespec macro"));
+                }
+                plan.args.extend(["-D".into(), define.into()]);
+            }
+        }
+        Ok(plan)
     }
 }
 

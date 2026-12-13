@@ -23,6 +23,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tool {
+    Ghdl,
+    Bsc,
     Slang,
     Iverilog,
     Verilator,
@@ -31,7 +33,9 @@ pub enum Tool {
     VeribleFormat,
 }
 
-pub const TOOLS: [Tool; 6] = [
+pub const TOOLS: [Tool; 8] = [
+    Tool::Ghdl,
+    Tool::Bsc,
     Tool::Slang,
     Tool::Iverilog,
     Tool::Verilator,
@@ -49,9 +53,37 @@ pub struct Info {
     pub path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
+pub enum Family {
+    Verilog,
+    Vhdl,
+    Bsv,
+}
+
+impl Family {
+    pub fn source(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "v" | "sv" | "vh" | "svh" | "vl" => Some(Self::Verilog),
+            "vhd" | "vhdl" => Some(Self::Vhdl),
+            "bsv" => Some(Self::Bsv),
+            _ => None,
+        }
+    }
+}
+
 impl Tool {
+    pub fn family(self) -> Family {
+        match self {
+            Self::Ghdl => Family::Vhdl,
+            Self::Bsc => Family::Bsv,
+            _ => Family::Verilog,
+        }
+    }
+
     pub fn info(self) -> Info {
         let (executable, environment) = match self {
+            Self::Ghdl => ("ghdl", "ONE_HDL_GHDL"),
+            Self::Bsc => ("bsc", "ONE_HDL_BSC"),
             Self::Slang => ("slang", "ONE_HDL_SLANG"),
             Self::Iverilog => ("iverilog", "ONE_HDL_IVERILOG"),
             Self::Verilator => ("verilator", "ONE_HDL_VERILATOR"),
@@ -78,6 +110,17 @@ impl Tool {
 
     fn flags(self) -> &'static [&'static str] {
         match self {
+            Self::Ghdl => &["-a", "--std=08", "--workdir=./.one-hdl", "-P./.one-hdl"],
+            Self::Bsc => &[
+                "-u",
+                "-sim",
+                "-bdir",
+                "./.one-hdl",
+                "-simdir",
+                "./.one-hdl",
+                "-info-dir",
+                "./.one-hdl",
+            ],
             Self::Slang => &["--color-diagnostics=false"],
             Self::Iverilog => &["-g2012", "-tnull"],
             Self::Verilator => &["--lint-only"],
@@ -151,17 +194,9 @@ fn invalid(reason: &str) -> Error {
 fn validate_path(path: &Path) -> io::Result<()> {
     if !path.components().all(|p| matches!(p, Component::Normal(_)))
         || path.to_str().is_none_or(|s| s.contains(['\n', '\r', '\0']))
-        || !matches!(
-            path.extension()
-                .and_then(|s| s.to_str())
-                .map(str::to_ascii_lowercase)
-                .as_deref(),
-            Some("v" | "sv" | "vh" | "svh" | "vl")
-        )
+        || Family::source(path).is_none()
     {
-        return Err(invalid(
-            "Expected a relative Verilog or SystemVerilog source path",
-        ));
+        return Err(invalid("Expected a relative HDL source path"));
     }
     Ok(())
 }
@@ -209,6 +244,9 @@ pub fn validate(tool: Tool, sources: &[Source]) -> io::Result<()> {
     let mut seen = HashSet::new();
     for s in sources {
         validate_path(&s.path)?;
+        if Family::source(&s.path) != Some(tool.family()) {
+            return Err(invalid("Source language does not match tool"));
+        }
         if !seen.insert(&s.path) {
             return Err(invalid("Duplicate source path"));
         }
@@ -244,6 +282,27 @@ fn initial_report(tool: Tool, sources: &[Source]) -> Report {
 /// directory, in the supplied order. Native tools still require trusted inputs.
 pub async fn run(tool: Tool, sources: Vec<Source>) -> io::Result<Report> {
     validate(tool, &sources)?;
+    if tool.family() != Family::Verilog {
+        let mut input = ProjectInput {
+            schema: 1,
+            target: "design".into(),
+            ..Default::default()
+        };
+        for source in &sources {
+            input.sources.push(Unit {
+                path: source
+                    .path
+                    .to_str()
+                    .unwrap()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                language: if tool == Tool::Bsc { "bsv" } else { "vhdl" }.into(),
+                origin: "explicit".into(),
+                library: String::new(),
+                library_file: false,
+            });
+        }
+        return run_project(tool, &input, sources, "work").await;
+    }
     let args = sources
         .iter()
         .map(|s| Path::new(".").join(&s.path))
@@ -312,14 +371,27 @@ async fn run_inputs(
         Ok(directory)
     })
     .await??;
-    runner::execute(
-        &mut report,
-        &program,
-        directory.path(),
-        &invocation.args,
-        TIMEOUT,
-    )
-    .await?;
+    let start = std::time::Instant::now();
+    let mut args = invocation.args;
+    let common = args.len();
+    let mut steps = invocation.steps;
+    if steps.is_empty() {
+        steps.push(vec![]);
+    }
+    for step in steps {
+        let Some(limit) = TIMEOUT.checked_sub(start.elapsed()) else {
+            report.status = Status::Timeout;
+            report.exit_code = None;
+            break;
+        };
+        args.truncate(common);
+        args.extend(step);
+        runner::execute(&mut report, &program, directory.path(), &args, limit).await?;
+        if report.status != Status::Success {
+            break;
+        }
+    }
+    report.diagnostics = diagnostics::collect(tool, &report.stdout, &report.stderr);
     Ok(report)
 }
 

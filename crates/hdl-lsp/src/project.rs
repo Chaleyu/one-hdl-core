@@ -23,7 +23,7 @@ const MAX_LISTS: usize = 128;
 
 #[derive(Default)]
 pub struct Project {
-    roots: Vec<PathBuf>,
+    pub(super) roots: Vec<PathBuf>,
     lists: Option<Vec<PathBuf>>,
     files: BTreeMap<Url, Snapshot<Verilog>>,
     scala_files: BTreeMap<Url, Snapshot<Scala>>,
@@ -340,6 +340,12 @@ impl Project {
     pub fn root(&self, uri: &Url) -> Option<PathBuf> {
         let path = uri.to_file_path().ok()?.canonicalize().ok()?;
         self.roots.contains(&path).then_some(path)
+    }
+
+    pub(super) fn saved_vhdl(&self, uri: &Url, doc: &Arc<Document<Vhdl>>) -> bool {
+        self.vhdl_files
+            .get(uri)
+            .is_some_and(|s| Arc::ptr_eq(doc, &s.doc))
     }
 
     pub fn digests(&self) -> crate::graph::Disk {

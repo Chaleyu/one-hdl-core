@@ -13,7 +13,7 @@ const PROJECT_SCHEMA: u32 = 1;
 
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({
-        "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
+        "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
         "OneHDLGenerate": 1, "OneHDLChisel": 1, "OneHDLSpinalHDL": 1,
         "OneHDLEditorMap": 1, "OneHDLSourceMap": 1, "OneHDLSpinalHDLSourceMap": 1
     })
@@ -136,7 +136,7 @@ impl Backend {
                 ));
             }
             if let Some(key) = self.sv_root(&q.root_uri) {
-                self.invalidate(&key).await;
+                self.invalidate(&key, hdl_tools::Family::Verilog).await;
             }
             let path = root.clone();
             let changed = q.changed.iter().cloned().collect();
@@ -347,9 +347,7 @@ impl Backend {
             }
             workspace.insert(uri.clone(), doc);
         }
-        if A::DIALECT == <Verilog as hdl_core::Analysis>::DIALECT
-            && self.on_save.get() == Some(&true)
-        {
+        if A::DIALECT != <Tcl as hdl_core::Analysis>::DIALECT && self.on_save.get() == Some(&true) {
             self.syntax(&uri, Some((version, diagnostics.clone())))
                 .await;
         }
@@ -449,6 +447,8 @@ impl LanguageServer for Backend {
                 "svh",
                 "f",
                 "scala",
+                "bsv",
+                "[bB][sS][vV]",
                 "vhd",
                 "vhdl",
                 "tcl",
@@ -517,7 +517,7 @@ impl LanguageServer for Backend {
             )
             .await;
         } else if self.mode == Mode::Bsv
-            || suffix == "bsv"
+            || suffix.eq_ignore_ascii_case("bsv")
             || matches!(
                 language.as_str(),
                 "bsv" | "bluespec" | "bluespec systemverilog"
@@ -603,7 +603,7 @@ impl LanguageServer for Backend {
         {
             return;
         }
-        if !(is_scala || is_tcl || is_bsv || is_vhdl) {
+        if !(is_scala || is_tcl) {
             self.syntax(&uri, None).await;
         }
         self.workspace.lock().unwrap().remove(&uri);
@@ -632,12 +632,6 @@ impl LanguageServer for Backend {
         if self.mode == Mode::Unified {
             if self.on_save.get() == Some(&true) {
                 for item in &params.changes {
-                    if !matches!(
-                        item.uri.path().rsplit('.').next(),
-                        Some("sv" | "v" | "vl" | "vh" | "svh" | "f")
-                    ) {
-                        continue;
-                    }
                     if let Some(root) = self.sv_root(&item.uri) {
                         self.watched(&root, &item.uri).await;
                     }
@@ -990,6 +984,7 @@ pub async fn serve(mode: Mode) {
     })
     .custom_method("OneHDL/tools", Backend::list_tools)
     .custom_method("OneHDL/tool", Backend::run_tool)
+    .custom_method("OneHDL/compilerProject", Backend::compiler_project)
     .custom_method("OneHDL/projectTool", Backend::project_tool)
     .custom_method("OneHDL/sourceMap", Backend::source_map)
     .custom_method("OneHDL/tcl", Backend::tcl_view)
