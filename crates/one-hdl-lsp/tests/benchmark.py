@@ -12,7 +12,7 @@ except ImportError:
 
 def run(count, language):
     unified = language == "systemverilog"
-    binary = Path(__file__).resolve().parents[3] / "target/debug/one-verilog-lsp"
+    binary = Path(__file__).resolve().parents[3] / "target/debug/one-hdl-lsp"
     client = Client(str(binary)) if unified else Client()
     try:
         client.wait(client.send("initialize", {"processId": None, "capabilities": {}}))

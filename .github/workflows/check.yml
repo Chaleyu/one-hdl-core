@@ -20,13 +20,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --locked --workspace
       - run: cargo build --locked --bins
-      - run: python crates/one-verilog-lsp/tests/smoke.py
-      - run: python crates/one-verilog-lsp/tests/hdl_smoke.py
-      - run: python crates/one-verilog-lsp/tests/project_smoke.py
-      - run: python crates/one-verilog-lsp/tests/structure_smoke.py
-      - run: python scripts/build.py target/one-verilog
+      - run: python crates/one-hdl-lsp/tests/smoke.py
+      - run: python crates/one-hdl-lsp/tests/hdl_smoke.py
+      - run: python crates/one-hdl-lsp/tests/project_smoke.py
+      - run: python crates/one-hdl-lsp/tests/structure_smoke.py
+      - run: python scripts/build.py target/one-hdl
       - uses: actions/upload-artifact@v4
         with:
-          name: one-verilog-core-${{ matrix.os }}
-          path: target/one-verilog/
+          name: one-hdl-core-${{ matrix.os }}
+          path: target/one-hdl/
           if-no-files-found: error

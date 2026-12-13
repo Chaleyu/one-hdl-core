@@ -1,14 +1,14 @@
-# bsv-lsp and one-verilog-lsp
+# bsv-lsp and one-hdl-lsp
 
 This package builds two stdio binaries. The following documentation covers the
-BSV entry point. See [Zen HDL](../../README.md#protocol)
+BSV entry point. See [One HDL](../../README.md#protocol)
 for the unified server and Verilog/SystemVerilog features.
 
 A small Language Server Protocol implementation for Bluespec SystemVerilog,
 built on `tree-sitter-bsv` from the `crates/bsv-grammar/` directory inside the
-One Verilog Core project.
+One HDL Core project.
 
-It is the companion server for the zen-verilog Zed extension. It is intentionally
+It is the companion server for the one-hdl Zed extension. It is intentionally
 small: it complements the parser, it is not a replacement for the BSC compiler.
 
 ## Features

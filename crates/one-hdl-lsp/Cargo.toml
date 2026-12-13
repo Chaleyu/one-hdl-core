@@ -1,8 +1,8 @@
 [package]
-name = "one-verilog-lsp"
+name = "one-hdl-lsp"
 version.workspace = true
 edition.workspace = true
-default-run = "one-verilog-lsp"
+default-run = "one-hdl-lsp"
 license.workspace = true
 
 [dependencies]

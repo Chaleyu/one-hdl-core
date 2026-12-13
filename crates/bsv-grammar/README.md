@@ -1,7 +1,7 @@
 # tree-sitter-bsv (independent)
 
 An independent Tree-sitter grammar for Bluespec SystemVerilog, maintained for the
-[zen-verilog](https://github.com/Chaleyu/zed-one-verilog) Zed extension.
+[one-hdl](https://github.com/Chaleyu/zed-one-hdl) Zed extension.
 
 The grammar is written from the language structure described by the official BSC
 reference guide. It is **not** a line-by-line port of `BSV_lang.tex` and does not
@@ -14,7 +14,7 @@ types, expressions, statements, comments, strings, and numeric literals.
 - Parser generation: clean with `tree-sitter-cli 0.27.x`.
 - Sample corpus: parses `examples/counter.bsv` without ERROR/MISSING nodes.
 - Highlight query: `queries/highlights.scm`, validated with `tree-sitter query`.
-- Editor integration: used as the BSV grammar by zen-verilog; the companion
+- Editor integration: used as the BSV grammar by one-hdl; the companion
   `bsv-lsp` server implements symbols, completion, hover, definitions, and
   syntax diagnostics.
 

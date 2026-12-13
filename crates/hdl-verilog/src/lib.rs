@@ -82,7 +82,7 @@ fn identifier(src: &Source, n: Node<'_>) -> Option<String> {
 }
 
 impl Analysis for Verilog {
-    const SOURCE: &'static str = "one-verilog-lsp";
+    const SOURCE: &'static str = "one-hdl-lsp";
     const DIALECT: &'static str = "Verilog/SystemVerilog";
     fn language() -> tree_sitter::Language {
         tree_sitter_systemverilog::LANGUAGE.into()

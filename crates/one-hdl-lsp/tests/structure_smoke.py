@@ -4,8 +4,8 @@ import os
 from tempfile import TemporaryDirectory
 from smoke import Client
 
-binary = Path(__file__).resolve().parents[3] / "target/debug/one-verilog-lsp"
-client = Client(os.environ.get("ONE_VERILOG_LSP", str(binary)))
+binary = Path(__file__).resolve().parents[3] / "target/debug/one-hdl-lsp"
+client = Client(os.environ.get("ONE_HDL_LSP", str(binary)))
 
 
 def rpc(method, **params):
@@ -26,8 +26,8 @@ with TemporaryDirectory() as tmp:
             (root / "shared.sv").write_text("module shared(input clk); endmodule")
         info = rpc("initialize", processId=None, capabilities={},
                    workspaceFolders=[dict(name=r.name, uri=r.as_uri()) for r in roots])
-        assert info["serverInfo"]["name"] == "one-verilog-lsp"
-        assert info["capabilities"]["experimental"]["oneVerilogStructure"] == 1
+        assert info["serverInfo"]["name"] == "one-hdl-lsp"
+        assert info["capabilities"]["experimental"]["OneHDLStructure"] == 1
         notify("initialized")
         for root in roots:
             uri = (root / "top.sv").as_uri()
@@ -43,7 +43,7 @@ with TemporaryDirectory() as tmp:
             span = dict(start=dict(line=1, character=start), end=dict(line=1, character=start+4))
             notify("textDocument/didChange", textDocument=dict(uri=uri, version=2),
                    contentChanges=[dict(range=span, text="u_new")])
-            data = rpc("oneVerilog/structure", uri=uri)
+            data = rpc("OneHDL/structure", uri=uri)
             assert data["schema"] == 1 and data["version"] == 2 and not data["hasErrors"], data
             instance, = data["modules"][0]["instances"]
             assert instance["name"] == "u_new" and instance["selection"]["start"] == span["start"]
@@ -51,9 +51,9 @@ with TemporaryDirectory() as tmp:
             assert not (root / "top.sv").exists()
             notify("textDocument/didChange", textDocument=dict(uri=uri, version=3),
                    contentChanges=[dict(text="module top; for(genvar j=0;j<2;j++) begin:g shared u(); end endmodule")])
-            assert rpc("oneVerilog/structure", uri=uri)["modules"][0]["instances"][0]["generated"]
+            assert rpc("OneHDL/structure", uri=uri)["modules"][0]["instances"][0]["generated"]
             notify("textDocument/didClose", textDocument=doc)
-            assert rpc("oneVerilog/structure", uri=uri) is None
+            assert rpc("OneHDL/structure", uri=uri) is None
         print("structure v1, UTF-16 incremental edits, generated instances and root isolation: ok")
     finally:
         client.close()

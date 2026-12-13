@@ -72,7 +72,7 @@ endmodule
 
 endpackage
 """
-    uri = "file:///tmp/zen-verilog-smoke.bsv"
+    uri = "file:///tmp/one-hdl-smoke.bsv"
     c = Client()
     try:
         rid = c.send("initialize", {"processId": None, "rootUri": "file:///tmp", "capabilities": {}})

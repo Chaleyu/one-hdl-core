@@ -20,7 +20,7 @@ impl Mode {
     fn name(self) -> &'static str {
         match self {
             Self::Bsv => "bsv-lsp",
-            Self::Unified => "one-verilog-lsp",
+            Self::Unified => "one-hdl-lsp",
         }
     }
 }
@@ -219,7 +219,7 @@ impl LanguageServer for Backend {
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 experimental: (self.mode == Mode::Unified)
-                    .then(|| serde_json::json!({"oneVerilogStructure": 1})),
+                    .then(|| serde_json::json!({"OneHDLStructure": 1})),
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::INCREMENTAL,
                 )),
@@ -254,7 +254,7 @@ impl LanguageServer for Backend {
                 .map(|ext| serde_json::json!({"globPattern":format!("**/*.{ext}")}))
                 .collect();
             let registration = Registration {
-                id: "zen-hdl-files".into(),
+                id: "one-hdl-files".into(),
                 method: "workspace/didChangeWatchedFiles".into(),
                 register_options: Some(serde_json::json!({"watchers":watchers})),
             };
@@ -527,7 +527,7 @@ pub async fn serve(mode: Mode) {
         client,
         workspace: Default::default(),
     })
-    .custom_method("oneVerilog/structure", Backend::structure)
+    .custom_method("OneHDL/structure", Backend::structure)
     .finish();
     Server::new(stdin, stdout, socket).serve(service).await;
 }

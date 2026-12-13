@@ -3,8 +3,8 @@ import os
 from pathlib import Path
 from smoke import Client
 
-server = Path(__file__).resolve().parents[3] / "target/debug/one-verilog-lsp"
-client = Client(os.environ.get("ZEN_HDL_LSP", str(server)))
+server = Path(__file__).resolve().parents[3] / "target/debug/one-hdl-lsp"
+client = Client(os.environ.get("ONE_HDL_LSP", str(server)))
 leaf = "file:///leaf.v"
 top = "file:///top.sv"
 
@@ -64,6 +64,6 @@ endmodule""")
     assert [item["label"] for item in items] == ["b"], items
     client.send("textDocument/didClose", {"textDocument": {"uri": leaf}}, request=False)
     assert request("textDocument/definition", **at(top, 0, 13)) is None
-    print("one-verilog-lsp smoke: ok")
+    print("one-hdl-lsp smoke: ok")
 finally:
     client.close()

@@ -6,11 +6,11 @@ import time
 
 from smoke import Client
 
-binary = Path(__file__).resolve().parents[3] / "target/debug/one-verilog-lsp"
+binary = Path(__file__).resolve().parents[3] / "target/debug/one-hdl-lsp"
 
 
 def run(root, lists=None):
-    client = Client(os.environ.get("ZEN_HDL_LSP", str(binary)))
+    client = Client(os.environ.get("ONE_HDL_LSP", str(binary)))
 
     def request(method, **params):
         reply = client.wait(client.send(method, params))
@@ -118,4 +118,4 @@ with TemporaryDirectory() as tmp:
     run(root, [])
     run(root, ["rtl/sub.f"])
     run(root)
-    print("one-verilog-lsp project smoke: ok")
+    print("one-hdl-lsp project smoke: ok")

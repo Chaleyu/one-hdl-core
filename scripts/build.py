@@ -20,7 +20,7 @@ def main(output):
     if sys.platform == "darwin":
         # Use the platform strip tool on the staged executable.
         os.environ["CARGO_PROFILE_RELEASE_STRIP"] = "none"
-    run("cargo", "build", "--locked", "--release", "--bin", "one-verilog-lsp")
+    run("cargo", "build", "--locked", "--release", "--bin", "one-hdl-lsp")
     data = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1",
                           "--filter-platform", host))
     packages = data["packages"]
@@ -40,13 +40,13 @@ def main(output):
         notices.append(f"{name} {p['version']} ({p['license']})")
         notices.extend(f.read_text(encoding="utf-8") for f in legal)
     output.mkdir(parents=True, exist_ok=True)
-    filename = "one-verilog-lsp" + (".exe" if sys.platform == "win32" else "")
+    filename = "one-hdl-lsp" + (".exe" if sys.platform == "win32" else "")
     binary = output / filename
     shutil.copy2(Path(data["target_directory"]) / "release" / filename, binary)
     if sys.platform == "darwin":
         run("strip", "-x", str(binary))
-    version = next(p["version"] for p in packages if p["name"] == "one-verilog-lsp")
-    assert run(str(binary), "--version").strip() == f"one-verilog-lsp {version}"
+    version = next(p["version"] for p in packages if p["name"] == "one-hdl-lsp")
+    assert run(str(binary), "--version").strip() == f"one-hdl-lsp {version}"
     (output / "LICENSES.txt").write_text("\n\n".join(notices), encoding="utf-8")
     metadata = {"version": version, "host": host, "file": filename,
                 "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
