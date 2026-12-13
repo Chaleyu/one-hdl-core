@@ -172,6 +172,15 @@ impl Backend {
 
     pub(super) async fn watched(&self, root: &Url, uri: &Url) {
         let path = Path::new(uri.path());
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("xpr"))
+        {
+            for family in [Family::Verilog, Family::Vhdl, Family::Bsv] {
+                self.invalidate(root, family).await;
+            }
+            return;
+        }
         let family = match path.file_name().and_then(|s| s.to_str()) {
             Some("vhdl.f") => Family::Vhdl,
             Some("bsv.f") => Family::Bsv,

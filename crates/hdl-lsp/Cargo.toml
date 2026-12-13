@@ -10,6 +10,7 @@ name = "one-hdl-lsp"
 path = "src/main.rs"
 
 [dependencies]
+hdl-project = { path = "../hdl-project" }
 tower-lsp = "0.20"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }

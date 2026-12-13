@@ -1,0 +1,511 @@
+//! Read-only mixed-language design queries over immutable editor and disk snapshots.
+use super::{compile::packages, disk_project, graph, Backend, Bsv, Mode, Verilog, Vhdl};
+use hdl_core::Document;
+use hdl_project::{
+    hierarchy::{Edge, Hierarchy, Node},
+    vivado, Family, ProjectInput,
+};
+use hdl_tools::{Tool, MAX_FILE, MAX_TOTAL};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tower_lsp::{
+    jsonrpc::{Error, Result},
+    lsp_types::*,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Query {
+    root_uri: Url,
+    xpr: Option<PathBuf>,
+    target: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    root_uri: Url,
+    xpr: Option<String>,
+    #[serde(flatten)]
+    input: ProjectInput,
+    bsv_defines: Vec<String>,
+    source_uris: Vec<Url>,
+    input_digest: String,
+    snapshot_digest: String,
+    open_versions: BTreeMap<Url, i32>,
+    completeness: &'static str,
+    #[serde(flatten)]
+    hierarchy: Hierarchy,
+}
+
+fn invalid(msg: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, msg)
+}
+fn uri(path: &Path) -> io::Result<Url> {
+    Url::from_file_path(path).map_err(|_| invalid("Bad project URI"))
+}
+
+#[derive(Default)]
+struct Context {
+    roots: Vec<PathBuf>,
+    sv: Option<ProjectInput>,
+    buffers: BTreeMap<Url, Buffer>,
+}
+
+enum Buffer {
+    Sv(Arc<Document<Verilog>>),
+    Vhdl(Arc<Document<Vhdl>>),
+    Bsv(Arc<Document<Bsv>>),
+}
+
+impl Buffer {
+    fn content(&self) -> (&str, i32) {
+        match self {
+            Self::Sv(d) => (d.source().text(), d.version()),
+            Self::Vhdl(d) => (d.source().text(), d.version()),
+            Self::Bsv(d) => (d.source().text(), d.version()),
+        }
+    }
+}
+
+pub fn inspect_design(root: &Path, xpr: Option<PathBuf>, target: &str) -> io::Result<Report> {
+    let root = root.canonicalize()?;
+    build(&root, &root, xpr, target, Context::default())
+}
+
+fn build(
+    root: &Path,
+    editor: &Path,
+    xpr: Option<PathBuf>,
+    target: &str,
+    ctx: Context,
+) -> io::Result<Report> {
+    let xpr = match xpr {
+        Some(p) => Some(root.join(p)),
+        None => vivado::discover(root)?,
+    };
+    let mut bsv_defines = vec![];
+    let mut input = if let Some(path) = &xpr {
+        let mut model = vivado::read(root, &ctx.roots, path, target)?;
+        if let Some(sidecar) = packages::bsv_sidecar(root, &ctx.roots, &model)? {
+            bsv_defines = sidecar.defines;
+            model.sources.extend(sidecar.sources);
+        }
+        model
+    } else {
+        if target != "design" {
+            return Err(invalid("Simulation selection requires XPR"));
+        }
+        let mut merged = match ctx.sv {
+            Some(s) => s,
+            None => disk_project(root)?
+                .0
+                .inputs
+                .remove(root)
+                .ok_or_else(|| invalid("Missing design input"))?,
+        };
+        for tool in [Tool::Ghdl, Tool::Bsc] {
+            let part = packages::select(root, &ctx.roots, tool)?;
+            if tool == Tool::Bsc {
+                bsv_defines = part.defines;
+            }
+            merged.sources.extend(part.sources);
+        }
+        merged
+    };
+    input.sources.retain(|s| {
+        !ctx.roots
+            .iter()
+            .any(|r| r != root && r.starts_with(root) && root.join(&s.path).starts_with(r))
+    });
+    let paths: Vec<_> = input
+        .sources
+        .iter()
+        .map(|u| PathBuf::from(&u.path))
+        .collect();
+    let sources = hdl_tools::read_files(root, &paths)?;
+    let mut graph = Hierarchy::default();
+    let mut source_uris = vec![];
+    let mut open_versions = BTreeMap::new();
+    let mut disk = Sha256::new();
+    disk.update(graph::configuration(&input));
+    disk.update(serde_json::to_vec(&bsv_defines)?);
+    let mut live = disk.clone();
+    let mut remaining = MAX_TOTAL;
+    for (id, source) in sources.into_iter().enumerate() {
+        if source.path != paths[id]
+            || ctx
+                .roots
+                .iter()
+                .any(|p| p != root && p.starts_with(root) && root.join(&source.path).starts_with(p))
+        {
+            return Err(invalid("Source outside active project"));
+        }
+        let file = uri(&editor.join(&source.path))?;
+        disk.update(Sha256::digest(&source.text));
+        let text = if let Some(doc) = ctx.buffers.get(&file) {
+            let (text, version) = doc.content();
+            open_versions.insert(file.clone(), version);
+            text
+        } else {
+            &source.text
+        };
+        if text.len() > remaining.min(MAX_FILE) {
+            return Err(invalid("Design snapshot too large"));
+        }
+        remaining -= text.len();
+        live.update(Sha256::digest(text));
+        source_uris.push(file);
+        match Family::source(&source.path) {
+            Some(Family::Verilog) => {
+                let (doc, _) = Document::<Verilog>::parse(text.to_owned(), 0)
+                    .ok_or_else(|| invalid("SV parse failed"))?;
+                if doc.source().has_errors() {
+                    input
+                        .issues
+                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                }
+                add_sv(&mut graph, id, &doc.analysis);
+            }
+            Some(Family::Vhdl) => {
+                let (doc, _) = Document::<Vhdl>::parse(text.to_owned(), 0)
+                    .ok_or_else(|| invalid("VHDL parse failed"))?;
+                if doc.source().has_errors() {
+                    input
+                        .issues
+                        .push(format!("Incomplete syntax: {}", source.path.display()));
+                }
+                add_vhdl(&mut graph, id, &doc.analysis);
+            }
+            Some(Family::Bsv) => add_bsv(&mut graph, id, hdl_bsv::design::extract(text)),
+            None => return Err(invalid("Unknown source language")),
+        }
+        if graph.nodes.len() + graph.edges.len() > 100_000 {
+            return Err(invalid("Design graph too large"));
+        }
+    }
+    graph.resolve(&mut input)?;
+    let complete = !input.sources.is_empty()
+        && input.issues.is_empty()
+        && graph.cycles.is_empty()
+        && graph.edges.iter().all(|e| e.state == "resolved");
+    Ok(Report {
+        root_uri: uri(editor)?,
+        xpr: xpr.map(|p| graph::relative(root, &p)),
+        input,
+        bsv_defines,
+        source_uris,
+        open_versions,
+        input_digest: format!("{:x}", disk.finalize()),
+        snapshot_digest: format!("{:x}", live.finalize()),
+        hierarchy: graph,
+        completeness: if complete { "complete" } else { "partial" },
+    })
+}
+
+fn node(source: usize, kind: &'static str, name: &str, selection: Range, range: Range) -> Node {
+    Node {
+        source,
+        kind,
+        name: name.into(),
+        selection,
+        range,
+        owner: None,
+        exported: false,
+    }
+}
+fn add_sv(g: &mut Hierarchy, id: usize, sv: &Verilog) {
+    for (name, r) in &sv.packages {
+        g.nodes.push(node(id, "package", name, *r, *r));
+    }
+    for (kind, name, r) in &sv.dependencies {
+        if *kind == "import" {
+            g.edges
+                .push(Edge::new(id, None, "import", name.clone(), *r));
+        }
+    }
+    for m in &sv.modules {
+        let from = Some(g.nodes.len());
+        g.nodes
+            .push(node(id, m.kind, &m.name, m.selection, m.range));
+        for i in &m.instances {
+            let mut edge = Edge::new(id, from, "instance", i.target.clone(), i.target_range);
+            edge.instance = Some(i.name.clone());
+            g.edges.push(edge);
+        }
+    }
+}
+
+fn add_vhdl(g: &mut Hierarchy, id: usize, v: &Vhdl) {
+    for (name, r) in &v.packages {
+        g.nodes.push(node(id, "package", name, *r, *r));
+    }
+    for (library, name, r) in &v.imports {
+        let mut edge = Edge::new(id, None, "import", name.clone(), *r);
+        edge.library = Some(library.clone());
+        g.edges.push(edge);
+    }
+    for entity in &v.entities {
+        let from = Some(g.nodes.len());
+        g.nodes.push(node(
+            id,
+            "entity",
+            &entity.name,
+            entity.selection,
+            entity.range,
+        ));
+        g.edges.push(Edge::new(
+            id,
+            from,
+            "implementation",
+            entity.name.clone(),
+            entity.selection,
+        ));
+    }
+    for a in &v.architectures {
+        let from = Some(g.nodes.len());
+        let mut n = node(id, "architecture", &a.name, a.selection, a.range);
+        n.owner = Some(a.entity.clone());
+        g.nodes.push(n);
+        for i in &a.instances {
+            let mut edge = Edge::new(id, from, "entity", i.entity.clone(), i.entity_range);
+            edge.library = i.library.clone();
+            edge.instance = Some(i.name.clone());
+            edge.architecture = i.architecture.clone();
+            g.edges.push(edge);
+        }
+        for (_, label, target, r) in v
+            .components
+            .iter()
+            .filter(|(owner, ..)| *owner == a.selection)
+        {
+            let mut edge = Edge::new(id, from, "component", target.clone(), *r);
+            edge.instance = Some(label.clone());
+            g.edges.push(edge);
+        }
+    }
+}
+
+fn add_bsv(g: &mut Hierarchy, id: usize, b: hdl_bsv::design::Design) {
+    for (name, r) in b.packages {
+        g.nodes.push(node(id, "package", &name, r, r));
+    }
+    for (name, r) in b.imports {
+        g.edges.push(Edge::new(id, None, "import", name, r));
+    }
+    for m in b.modules {
+        let from = Some(g.nodes.len());
+        let mut n = node(id, "module", &m.name, m.selection, m.range);
+        n.exported = m.synthesized;
+        n.owner = m.package;
+        g.nodes.push(n);
+        if let Some((name, r)) = m.foreign {
+            g.edges.push(Edge::new(id, from, "bvi", name, r));
+        }
+        for (label, name, r) in m.instances {
+            let mut edge = Edge::new(id, from, "constructor", name, r);
+            edge.instance = Some(label);
+            g.edges.push(edge);
+        }
+    }
+}
+
+impl Backend {
+    pub(super) async fn design(&self, q: Query) -> Result<Report> {
+        if self.mode != Mode::Unified {
+            return Err(Error::method_not_found());
+        }
+        let _permit = super::tools::SLOTS
+            .acquire()
+            .await
+            .map_err(|_| Error::internal_error())?;
+        let project = self.project.lock().await;
+        let root = project
+            .root(&q.root_uri)
+            .ok_or_else(|| Error::invalid_params("Unregistered root"))?;
+        let editor = project.editor_root(&root).to_owned();
+        let mut ctx = Context {
+            roots: project.roots.clone(),
+            sv: project
+                .inputs
+                .get(&root)
+                .filter(|s| {
+                    !s.sources.is_empty()
+                        || !s.issues.is_empty()
+                        || project.overrides.contains_key(&root)
+                })
+                .cloned(),
+            ..Default::default()
+        };
+        for (url, d) in &self.verilog.lock().unwrap().docs {
+            if !project.saved_sv(url, d) && url.to_file_path().is_ok_and(|p| p.starts_with(&editor))
+            {
+                ctx.buffers.insert(url.clone(), Buffer::Sv(d.clone()));
+            }
+        }
+        for (url, d) in &self.vhdl.lock().unwrap().docs {
+            if !project.saved_vhdl(url, d)
+                && url.to_file_path().is_ok_and(|p| p.starts_with(&editor))
+            {
+                ctx.buffers.insert(url.clone(), Buffer::Vhdl(d.clone()));
+            }
+        }
+        for (url, d) in &self.workspace.lock().unwrap().docs {
+            if url.to_file_path().is_ok_and(|p| p.starts_with(&editor)) {
+                ctx.buffers.insert(url.clone(), Buffer::Bsv(d.clone()));
+            }
+        }
+        drop(project);
+        tokio::task::spawn_blocking(move || {
+            build(
+                &root,
+                &editor,
+                q.xpr,
+                q.target.as_deref().unwrap_or("design"),
+                ctx,
+            )
+        })
+        .await
+        .map_err(|_| Error::internal_error())?
+        .map_err(|e| Error::invalid_params(e.to_string()))
+    }
+}
+
+impl Report {
+    fn item(&self, id: usize) -> CallHierarchyItem {
+        let node = &self.hierarchy.nodes[id];
+        let src = &self.input.sources[node.source];
+        CallHierarchyItem {
+            name: node.name.clone(),
+            uri: self.source_uris[node.source].clone(),
+            kind: SymbolKind::MODULE,
+            range: node.range,
+            selection_range: node.selection,
+            tags: None,
+            detail: Some(format!(
+                "{} · {} · {}",
+                src.language,
+                src.library_name(),
+                node.kind
+            )),
+            data: Some(serde_json::json!({"oneHdlDesign":self.snapshot_digest,"node":id})),
+        }
+    }
+
+    pub(super) fn calls(
+        &self,
+        item: &CallHierarchyItem,
+        incoming: bool,
+    ) -> Vec<(CallHierarchyItem, Vec<Range>)> {
+        let Some(data) = item.data.as_ref() else {
+            return vec![];
+        };
+        let Some(id) = data["node"].as_u64().and_then(|v| usize::try_from(v).ok()) else {
+            return vec![];
+        };
+        if data["oneHdlDesign"] != self.snapshot_digest
+            || id >= self.hierarchy.nodes.len()
+            || self.item(id).uri != item.uri
+            || self.item(id).selection_range != item.selection_range
+        {
+            return vec![];
+        }
+        let mut groups = BTreeMap::<usize, Vec<Range>>::new();
+        for edge in &self.hierarchy.edges {
+            if let (Some(from), Some(to)) = (edge.from, edge.child()) {
+                let (key, other) = if incoming { (to, from) } else { (from, to) };
+                if key == id {
+                    groups.entry(other).or_default().push(edge.range);
+                }
+            }
+        }
+        groups.into_iter().map(|(n, r)| (self.item(n), r)).collect()
+    }
+}
+
+impl Backend {
+    pub(super) async fn mixed_calls(
+        &self,
+        item: &CallHierarchyItem,
+        incoming: bool,
+    ) -> Option<Vec<(CallHierarchyItem, Vec<Range>)>> {
+        item.data.as_ref()?.get("oneHdlDesign")?;
+        let root_uri = self.sv_root(&item.uri)?;
+        Some(
+            self.design(Query {
+                root_uri,
+                xpr: None,
+                target: None,
+            })
+            .await
+            .map(|r| r.calls(item, incoming))
+            .unwrap_or_default(),
+        )
+    }
+    pub(super) async fn mixed_item(
+        &self,
+        p: &TextDocumentPositionParams,
+    ) -> Option<CallHierarchyItem> {
+        if self.mode != Mode::Unified {
+            return None;
+        }
+        let url = &p.text_document.uri;
+        let root_uri = self.sv_root(url)?;
+        let mixed = {
+            let project = self.project.lock().await;
+            let root = project.root(&root_uri)?;
+            project
+                .inputs
+                .get(&root)
+                .is_some_and(|i| i.sources.iter().any(|s| s.origin.starts_with("vivado:")))
+                || self
+                    .vhdl
+                    .lock()
+                    .unwrap()
+                    .docs
+                    .keys()
+                    .any(|u| u.as_str().starts_with(root_uri.as_str()))
+                || self
+                    .workspace
+                    .lock()
+                    .unwrap()
+                    .docs
+                    .keys()
+                    .any(|u| u.as_str().starts_with(root_uri.as_str()))
+                || root.join("bsv.f").is_file()
+                || root.join("vhdl.f").is_file()
+        };
+        if !mixed {
+            return None;
+        }
+        let r = self
+            .design(Query {
+                root_uri,
+                xpr: None,
+                target: None,
+            })
+            .await
+            .ok()?;
+        let source = r.source_uris.iter().position(|u| u == url)?;
+        let at = |range: Range| range.start <= p.position && p.position < range.end;
+        let g = &r.hierarchy;
+        if let Some(e) = g
+            .edges
+            .iter()
+            .find(|e| e.source == source && e.kind != "implementation" && at(e.range))
+        {
+            return e.child().map(|id| r.item(id));
+        }
+        let id = g
+            .nodes
+            .iter()
+            .position(|n| n.source == source && n.kind != "package" && at(n.selection))?;
+        Some(r.item(id))
+    }
+}

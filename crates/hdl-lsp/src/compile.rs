@@ -1,7 +1,7 @@
 //! Bind one compiler invocation to the same immutable documents used by the graph.
 use super::{disk_project, graph, tools, Backend, Mode, Project, Verilog, Workspace};
 use hdl_core::Document;
-mod packages;
+pub(crate) mod packages;
 use hdl_tools::{Family, ProjectInput, Report, Source, Tool};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, sync::Arc};
@@ -15,6 +15,7 @@ use tower_lsp::{
 pub(super) struct Request {
     root_uri: Url,
     tool: Tool,
+    xpr: Option<std::path::PathBuf>,
     revision: u64,
     input_digest: String,
     snapshot_digest: String,
@@ -168,7 +169,7 @@ pub async fn compile_project(root: &Path, tool: Tool) -> io::Result<ProjectRepor
         let (project, index) = disk_project(&root)?;
         Snapshot::capture(&root, &project, &index)?
     } else {
-        packages::read(&root, &root, &[], tool)?.capture(None)?
+        packages::read(&root, &root, &[], tool, None)?.capture(None)?
     };
     let report = snapshot.execute(tool).await?;
     Ok(ProjectReport {
@@ -208,7 +209,9 @@ impl Backend {
             .acquire()
             .await
             .map_err(|_| Error::internal_error())?;
-        let snapshot = self.compiler_snapshot(root_uri, tool).await?;
+        let snapshot = self
+            .compiler_snapshot(root_uri, tool, expected.and_then(|q| q.xpr.clone()))
+            .await?;
         let evidence = &snapshot.evidence;
         if expected.is_some_and(|q| {
             q.revision != evidence.input.revision
@@ -222,7 +225,7 @@ impl Backend {
         let report = snapshot.execute(tool).await.map_err(request_error)?;
         let result = snapshot.report_items(&report);
         let now = self
-            .compiler_snapshot(root_uri, tool)
+            .compiler_snapshot(root_uri, tool, expected.and_then(|q| q.xpr.clone()))
             .await
             .map_err(|_| Error::invalid_params("Project changed during compilation"))?;
         if now.evidence.input != evidence.input

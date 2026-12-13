@@ -11,3 +11,4 @@ hdl-core = { path = "../hdl-core" }
 lsp-types = "0.94.1"
 tree-sitter = "0.25"
 tree-sitter-bsv = { path = "../../grammars/tree-sitter-bsv" }
+regex = "1"

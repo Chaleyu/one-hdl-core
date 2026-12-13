@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Project Version="7" Minor="65">
+  <FileSets>
+    <FileSet Name="sources_1" Type="DesignSrcs">
+      <File Path="$PPRDIR/rtl/top.sv"/>
+      <File Path="$PPRDIR/rtl/defs.vhd"><FileInfo><Attr Name="Library" Val="util"/></FileInfo></File>
+      <File Path="$PPRDIR/rtl/bridge.vhdl"/>
+      <File Path="$PPRDIR/rtl/Wrapper.bsv"/>
+      <File Path="$PPRDIR/rtl/leaf.v"/>
+      <File Path="$PPRDIR/disabled.v"><FileInfo><Attr Name="AutoDisabled" Val="1"/></FileInfo></File>
+      <Config>
+        <Option Name="TopModule" Val="top"/>
+        <Option Name="VerilogDefines" Val="WIDTH=8 DEBUG"/>
+        <Option Name="IncludePath" Val="$PPRDIR/rtl"/>
+      </Config>
+    </FileSet>
+    <FileSet Name="sim_1" Type="SimulationSrcs">
+      <File Path="$PPRDIR/sim/tb.sv"/>
+      <Config><Option Name="TopModule" Val="tb"/></Config>
+    </FileSet>
+  </FileSets>
+</Project>

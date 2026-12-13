@@ -1,8 +1,8 @@
 //! Explicit, snapshot-based HDL checks. No shell, project-file expansion or source writes.
 mod diagnostics;
 mod project;
-use project::Invocation;
-pub use project::{ProjectInput, Unit};
+pub use hdl_project::{Family, ProjectInput, Unit};
+use project::{Invocation, Plan};
 mod runner;
 pub use diagnostics::{Diagnostic, Severity};
 use serde::{Deserialize, Serialize};
@@ -15,9 +15,7 @@ use std::{
     time::Duration,
 };
 
-pub const MAX_FILE: usize = 2 << 20;
-pub const MAX_TOTAL: usize = 16 << 20;
-pub const MAX_FILES: usize = 4096;
+pub use hdl_project::{MAX_FILE, MAX_FILES, MAX_TOTAL};
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,24 +49,6 @@ pub struct Info {
     pub executable: &'static str,
     pub environment: &'static str,
     pub path: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
-pub enum Family {
-    Verilog,
-    Vhdl,
-    Bsv,
-}
-
-impl Family {
-    pub fn source(path: &Path) -> Option<Self> {
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-            "v" | "sv" | "vh" | "svh" | "vl" => Some(Self::Verilog),
-            "vhd" | "vhdl" => Some(Self::Vhdl),
-            "bsv" => Some(Self::Bsv),
-            _ => None,
-        }
-    }
 }
 
 impl Tool {

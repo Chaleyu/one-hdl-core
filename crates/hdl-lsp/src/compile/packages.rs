@@ -15,6 +15,7 @@ use std::{
 pub(crate) struct Query {
     root_uri: Url,
     tool: Tool,
+    xpr: Option<PathBuf>,
 }
 
 pub(super) struct Files {
@@ -24,7 +25,7 @@ pub(super) struct Files {
 }
 
 // The closest registered root owns the file, including when lists are explicit.
-pub(super) fn read(root: &Path, editor: &Path, roots: &[PathBuf], tool: Tool) -> io::Result<Files> {
+pub(crate) fn select(root: &Path, roots: &[PathBuf], tool: Tool) -> io::Result<ProjectInput> {
     let (name, language) = match tool {
         Tool::Ghdl => ("vhdl.f", "vhdl"),
         Tool::Bsc => ("bsv.f", "bsv"),
@@ -123,17 +124,7 @@ pub(super) fn read(root: &Path, editor: &Path, roots: &[PathBuf], tool: Tool) ->
         }
         paths.sort();
     }
-    if paths.is_empty() {
-        return Err(invalid("No project compilation units"));
-    }
-    let sources = hdl_tools::read_files(
-        root,
-        &paths.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
-    )?;
-    for (source, (path, library)) in sources.iter().zip(paths) {
-        if root.join(&source.path) != path || nested(&root.join(&source.path)) {
-            return Err(invalid("Invalid compiler source"));
-        }
+    for (path, library) in paths {
         input.sources.push(Unit {
             path: graph::relative(root, &path),
             language: language.into(),
@@ -141,6 +132,60 @@ pub(super) fn read(root: &Path, editor: &Path, roots: &[PathBuf], tool: Tool) ->
             library,
             library_file: false,
         });
+    }
+    Ok(input)
+}
+
+// Vivado projects often list only the generated RTL. An explicit bsv.f
+// supplies the original packages and macros when the XPR contains none.
+pub(crate) fn bsv_sidecar(
+    root: &Path,
+    roots: &[PathBuf],
+    input: &ProjectInput,
+) -> io::Result<Option<ProjectInput>> {
+    if root.join("bsv.f").try_exists()? && !input.sources.iter().any(|s| s.language == "bsv") {
+        return select(root, roots, Tool::Bsc).map(Some);
+    }
+    Ok(None)
+}
+
+pub(super) fn read(
+    root: &Path,
+    editor: &Path,
+    roots: &[PathBuf],
+    tool: Tool,
+    xpr: Option<PathBuf>,
+) -> io::Result<Files> {
+    let input = if let Some(path) = match xpr {
+        Some(p) => Some(p),
+        None => hdl_project::vivado::discover(root)?,
+    } {
+        let model = hdl_project::vivado::read(root, roots, &path, "design")?;
+        if tool == Tool::Bsc {
+            match bsv_sidecar(root, roots, &model)? {
+                Some(mut sidecar) => {
+                    sidecar.issues.extend(model.issues);
+                    sidecar
+                }
+                None => model.for_family(tool.family()),
+            }
+        } else {
+            model.for_family(tool.family())
+        }
+    } else {
+        select(root, roots, tool)?
+    };
+    if let Some(issue) = input.issues.first() {
+        return Err(invalid(issue));
+    }
+    let paths: Vec<PathBuf> = input
+        .sources
+        .iter()
+        .map(|u| u.path.clone().into())
+        .collect();
+    let sources = hdl_tools::read_files(root, &paths)?;
+    if sources.iter().zip(paths).any(|(s, p)| s.path != p) {
+        return Err(invalid("Invalid compiler source"));
     }
     hdl_tools::validate(tool, &sources)?;
     Ok(Files {
@@ -240,10 +285,18 @@ impl Backend {
             .acquire()
             .await
             .map_err(|_| Error::internal_error())?;
-        Ok(self.compiler_snapshot(&q.root_uri, q.tool).await?.evidence)
+        Ok(self
+            .compiler_snapshot(&q.root_uri, q.tool, q.xpr)
+            .await?
+            .evidence)
     }
 
-    pub(super) async fn compiler_snapshot(&self, uri: &Url, tool: Tool) -> Result<Snapshot> {
+    pub(super) async fn compiler_snapshot(
+        &self,
+        uri: &Url,
+        tool: Tool,
+        xpr: Option<PathBuf>,
+    ) -> Result<Snapshot> {
         let project = self.project.lock().await;
         let root = project
             .root(uri)
@@ -255,7 +308,7 @@ impl Backend {
         let editor = project.editor_root(&root).to_owned();
         let roots = project.roots.clone();
         drop(project);
-        let files = tokio::task::spawn_blocking(move || read(&root, &editor, &roots, tool))
+        let files = tokio::task::spawn_blocking(move || read(&root, &editor, &roots, tool, xpr))
             .await
             .map_err(|_| Error::internal_error())?
             .map_err(|e| Error::invalid_params(e.to_string()))?;

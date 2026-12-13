@@ -1,0 +1,12 @@
+[package]
+name = "hdl-project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Ordered HDL project inputs, Vivado import and mixed-language dependencies"
+
+[dependencies]
+roxmltree = "0.20"
+serde = { version = "1", features = ["derive"] }
+lsp-types = "0.94.1"

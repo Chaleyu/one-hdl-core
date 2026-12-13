@@ -2,11 +2,11 @@
 
 2026-12-13 · 基线为 1.0.0 预发布版 `6a817f8` · 下文按交付顺序排序，未排定发布日期。
 
-**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
+**当前开发版已覆盖 SystemVerilog、BSV、VHDL、Chisel 和 SpinalHDL 的结构分析。** M1–M3 贯通 SV 声明、导航与生成，M4–M7 支持从 Scala 中的 Chisel 模块浏览到生成的 RTL，并按 CIRCT 位置注释反查源码。M8 让 Chisel 与 SpinalHDL 共用硬件模型和导航逻辑。M9 支持 SpinalHDL 源码与带位置注释的 Verilog / SystemVerilog 双向跳转。M10 支持 VHDL 实体、架构和直接实例化导航，同期在 VS Code 与 Zed 接入 Scala 硬件结构与 RTL 映射。M11 新增 Tcl 静态导航和 XDC 约束提取。M12 支持按需运行 Verilog / SystemVerilog 外部检查和格式化预览。M13 让工作区索引、工程图和编译器共用工程配置与源码快照。M14 将同一份编译诊断接入 VS Code 与 Zed。M15 增加 GHDL 和 BSC 工程检查。M16 统一三种语言的工程输入，增加 Vivado 静态导入和混合设计层次。保留 Rust、Tree-sitter、`one-hdl-lsp` 和独立的 `bsv-lsp` 入口。
 
 ## 本轮进度
 
-按要求跳过 P0，M1–M15 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `c5110f0` 的本地 M15 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
+按要求跳过 P0，M1–M16 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的开发版使用基于 `4e5d532` 的本地 M16 Core，保留 M10 同名文件修复。M10 的双端 Scala 硬件导航已在 macOS 与 Metals 共存时验证，尚未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
 
 | 里程碑 | 可用入口 | 验收证据 |
 | --- | --- | --- |
@@ -26,6 +26,7 @@
 | M13 | [工程级编译](../README.md#project-compilation-development)、`--project-tool` 和 `OneHDL/projectTool` | [工程样例](../fixtures/compilation/files.f)和[协议测试](../crates/hdl-lsp/tests/compile_smoke.py)验证清单顺序、头文件、宏、库、顶层、快照摘要与编译期间配置变更 |
 | M14 | [两端工程诊断](../README.md#editor-project-diagnostics-development)、`OneHDLProjectDiagnostics = 1` | [诊断回归](../crates/hdl-lsp/tests/diagnostics_smoke.py)比对显式报告与保存通知，覆盖同名工程、并发编译器、未保存修改和旧任务取消 |
 | M15 | [GHDL 与 BSC](../README.md#ghdl-and-bsc-projects)、`OneHDL/compilerProject` | [多语言编译回归](../crates/hdl-lsp/tests/compilers_smoke.py)覆盖跨库、包依赖、宏、清单、缓冲区与保存诊断 |
+| M16 | [混合工程](../README.md#mixed-hdl-projects-development)、`--design`、`OneHDL/design` 与标准调用层次 | [XPR 样例](../fixtures/mixed/chip.xpr)和[协议回归](../crates/hdl-lsp/tests/design_smoke.py)覆盖三种语言、同名候选、循环、跨根隔离与未保存修改 |
 
 局部查找覆盖模块和块内的直接信号引用，成员引用限于显式命名连接。复杂层次、任务和函数内部的语义尚未覆盖。Testbench 预留时钟、复位和激励，接口和必填参数可能需要手工补齐。声明头带预处理标记时，生成请求保守拒绝。支持 `documentChanges` 的客户端可按文档版本应用编辑，旧客户端需自行复核。
 
@@ -51,7 +52,8 @@
 | [hdl-tcl](../crates/hdl-tcl/src/lib.rs) | Tcl 过程和命令、[XDC 约束](../crates/hdl-tcl/src/xdc.rs)、[上下文补全](../crates/hdl-tcl/src/completion.rs) 与来源定位 | 在宿主中协调现有 Vivado 补全，核对顶层端口来源 |
 | [hdl-vhdl](../crates/hdl-vhdl/src/lib.rs) | VHDL 增量解析、接口声明、直接实体实例、[跨文件导航](../crates/hdl-vhdl/src/navigation.rs) | 补充多库配置、组件绑定和编译器证据 |
 | [hdl-scala](../crates/hdl-scala/src/lib.rs) | Scala 增量语法树、Chisel 与 SpinalHDL 公共模型、层次索引、CIRCT 与 SpinalHDL 位置解析 | 保留硬件声明原文，逐步扩充真实设计样例 |
-| [hdl-tools](../crates/hdl-tools/src/lib.rs) | 可执行文件发现、有序快照、[进程管理](../crates/hdl-tools/src/runner.rs)、[诊断解析](../crates/hdl-tools/src/diagnostics.rs)和格式化预览 | 复用[有序工程配置](../crates/hdl-tools/src/project.rs)，支持 GHDL 与 BSC 分步编译 |
+| [hdl-project](../crates/hdl-project/src/lib.rs) | 三种语言共用有序工程输入、Vivado 导入、文件依赖和实例层次 | 与执行工具、编辑器界面分离 |
+| [hdl-tools](../crates/hdl-tools/src/lib.rs) | 可执行文件发现、有序快照、[进程管理](../crates/hdl-tools/src/runner.rs)、[诊断解析](../crates/hdl-tools/src/diagnostics.rs)和格式化预览 | 复用[有序工程配置](../crates/hdl-project/src/lib.rs)，支持 GHDL 与 BSC 分步编译 |
 | 两个编辑器仓库 | 语言配置、高亮、项目设置、工具管理、编辑预览与撤销 | 同一组夹具验收，分别验证宿主能力 |
 
 Core 用 Tree-sitter 提取结构和生成候选文本。[hdl-tools](../crates/hdl-tools) 统一调用本机命令行工具，[hdl-lsp](../crates/hdl-lsp/src/tools.rs) 校验请求、版本和工作区。宿主负责工具安装、工作区信任、启用策略、诊断展示和编辑确认。已有客户端直接调用工具的路径继续保留，切换时按语言与任务选择一个诊断来源。
@@ -287,6 +289,18 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 - [ ] 补测 Linux、Windows、远程宿主、Zed 界面标注和大型多库工程。评估从厂商工程导入库映射、VHDL 其他标准和额外 BSV 包目录。当前不执行仿真、综合、混合语言展开或基于编译结果的重命名。
 
 **本机复测**　macOS arm64 通过 47 项 Rust 测试、15 组协议回归、归档校验和 VS Code 工程一致性检查。打包服务使用 GHDL 6.1.0 和 BSC 2026.07.1。跨库引用和跨目录包正常编译，未保存的未定义标识符产生定位诊断，修改源码或清单后旧请求被拒绝。回归同时检查工具缺失、错误语言、目录越界、重复文件和源码目录无新增产物。
+
+## M16 · 统一工程模型与混合语言层次
+
+- [x] 将 `ProjectInput`、`Unit`、语言分类和输入限额迁至 `hdl-project`。旧版 SV 图和编译报告保持兼容。未显式设置的库保留原摘要表示，查找时按 `work` 处理。
+- [x] [Vivado 导入](../crates/hdl-project/src/vivado.rs)静态读取 XPR，区分设计与仿真文件集、顶层、逻辑库、宏和包含目录。只读取当前工程内的常规文件。根目录唯一 XPR 优先，无 XPR 时合并三种文件清单或扫描结果。XPR 未列 BSV 时支持额外的 `bsv.f`。
+- [x] [层次图](../crates/hdl-project/src/hierarchy.rs)记录源码位置、包依赖、实体和架构、组件、构造器、综合模块和 BVI。区分已找到的唯一结构候选、歧义和未解析引用，报告环路，包导入不进入实例树。
+- [x] [统一服务](../crates/hdl-lsp/src/design.rs)提供 `--design`、`--xpr`、`--target` 和 `OneHDL/design`。结合磁盘与打开的缓冲区计算摘要。标准 LSP 调用层次检查快照。VS Code 提供混合层次浏览命令，Zed 复用统一服务的调用层次。
+- [ ] 用实际厂商工程核对 Vivado 编译顺序、多个运行配置、IP、Block Design 和网表。后续验证参数展开、端口与类型兼容、BSV 生成 RTL 对照、Linux、Windows 和远程宿主。
+
+**本机复测**　2026-12-13，macOS arm64。48 项 Rust 测试、16 组协议测试、格式、Clippy、归档和许可校验通过。原生 XPR、文件清单与 VS Code 输入一致性检查通过。用 GHDL 6.1.0 和 BSC 2026.07.1 复测打包服务。本机未安装 Vivado。
+
+**验证范围**　[混合工程样例](../fixtures/mixed)包含两条通向同一 Verilog 叶模块的路径，一条经过 VHDL 实体、架构和组件，另一条经过 BSV 综合模块、构造器和 BVI。回归检查设计与仿真切换、跨库、重名、递归、嵌套工作区、清单越界、快照失效和关闭恢复。GHDL 与 BSC 各自检查投影后的源码。当前结果仅表示静态结构，不证明混合语言设计已完成展开、综合或仿真。
 
 ## 后续工作与启动条件
 

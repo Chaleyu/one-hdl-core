@@ -9,6 +9,10 @@ use tree_sitter::Node;
 #[derive(Default)]
 pub struct Vhdl {
     pub entities: Vec<Entity>,
+    pub packages: Vec<(String, Range)>,
+    pub imports: Vec<(String, String, Range)>,
+    /// Component binding is a candidate for the mixed design, separate from direct entity navigation.
+    pub components: Vec<(Range, String, String, Range)>,
     pub architectures: Vec<Architecture>,
 }
 
@@ -213,6 +217,26 @@ impl Analysis for Vhdl {
     }
     fn visit(&mut self, src: &Source, n: Node<'_>, symbols: &mut Vec<DocumentSymbol>) {
         match n.kind() {
+            "package_declaration" => {
+                if let Some(name) = field(n, "package") {
+                    self.packages
+                        .push((src.slice(name).into(), src.range(name)));
+                }
+            }
+            "selected_name"
+                if n.parent().is_some_and(|p| {
+                    p.kind() == "selected_name_list"
+                        && p.parent().is_some_and(|p| p.kind() == "use_clause")
+                }) =>
+            {
+                if let (Some(lib), Some(pkg)) = (field(n, "library"), field(n, "package")) {
+                    self.imports.push((
+                        src.slice(lib).into(),
+                        src.slice(pkg).into(),
+                        src.range(pkg),
+                    ));
+                }
+            }
             "entity_declaration" => {
                 let Some(name) = field(n, "entity") else {
                     return;
@@ -261,6 +285,20 @@ impl Analysis for Vhdl {
                     if let Some((item, sym)) = instance(src, n) {
                         owner.instances.push(item);
                         symbol.children.get_or_insert_default().push(sym);
+                    } else if let (Some(label), Some(component)) = (
+                        child(n, "label_declaration").and_then(|l| child(l, "label")),
+                        field(n, "component").or_else(|| {
+                            child(n, "instantiated_unit").and_then(|u| field(u, "component"))
+                        }),
+                    ) {
+                        if children(component).count() == 1 {
+                            self.components.push((
+                                owner.selection,
+                                src.slice(label).into(),
+                                src.slice(component).into(),
+                                src.range(component),
+                            ));
+                        }
                     }
                 }
             }

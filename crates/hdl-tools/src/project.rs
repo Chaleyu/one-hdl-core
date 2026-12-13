@@ -1,56 +1,11 @@
 //! The ordered, data-only project description consumed by the index, graph and compilers.
 use super::{invalid, Source, Tool};
-use serde::{Deserialize, Serialize};
+use hdl_project::ProjectInput;
 use std::{
     collections::HashSet,
     io,
     path::{Component, Path, PathBuf},
 };
-
-#[derive(Default, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectInput {
-    pub schema: u32,
-    pub revision: u64,
-    pub target: String,
-    pub top: Option<String>,
-    pub sources: Vec<Unit>,
-    #[serde(default)]
-    pub defines: Vec<String>,
-    #[serde(default)]
-    pub include_dirs: Vec<String>,
-    #[serde(default)]
-    pub issues: Vec<String>,
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq)]
-pub struct Unit {
-    pub path: String,
-    pub language: String,
-    pub origin: String,
-    #[serde(default)]
-    pub library: String,
-    #[serde(
-        default,
-        rename = "libraryFile",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub library_file: bool,
-}
-
-impl Unit {
-    pub fn is_header(&self) -> bool {
-        self.path.ends_with(".svh") || self.path.ends_with(".vh")
-    }
-
-    pub fn library_name(&self) -> &str {
-        if self.library.is_empty() {
-            "work"
-        } else {
-            &self.library
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct Invocation {
@@ -79,8 +34,17 @@ fn literal_path(value: &str) -> bool {
             .all(|c| matches!(c, Component::Normal(_)))
 }
 
-impl ProjectInput {
-    pub(super) fn invocation(
+pub(super) trait Plan {
+    fn invocation(
+        &self,
+        tool: Tool,
+        sources: &[Source],
+        default_lib: &str,
+    ) -> io::Result<Invocation>;
+    fn package_steps(&self, tool: Tool, sources: &[Source]) -> io::Result<Invocation>;
+}
+impl Plan for ProjectInput {
+    fn invocation(
         &self,
         tool: Tool,
         sources: &[Source],
@@ -216,9 +180,7 @@ impl ProjectInput {
         args.extend(files);
         Ok(invocation)
     }
-}
 
-impl ProjectInput {
     // Keep command lines data-only. GHDL shares the library catalog directory
     // across steps. BSC resolves imports in the ordered package search path.
     fn package_steps(&self, tool: Tool, sources: &[Source]) -> io::Result<Invocation> {
@@ -290,6 +252,7 @@ impl ProjectInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hdl_project::Unit;
 
     fn sample() -> (ProjectInput, Vec<Source>) {
         let sources: Vec<_> = ["defs.svh", "rtl/pkg.sv", "cells.v", "chip.sv"]

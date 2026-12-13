@@ -37,6 +37,29 @@ fn run_tool(project: bool) -> io::Result<i32> {
 
 fn main() {
     match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
+        Some("--design") => {
+            let mut args = env::args().skip(2);
+            let mut target = "design".to_owned();
+            let mut xpr = None;
+            while let Some(flag) = args.next() {
+                match (flag.as_str(), args.next()) {
+                    ("--target", Some(value)) => target = value,
+                    ("--xpr", Some(value)) => xpr = Some(PathBuf::from(value)),
+                    _ => {
+                        eprintln!("Usage: --design [--xpr path] [--target design|simulation]");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            match env::current_dir().and_then(|root| hdl_lsp::inspect_design(&root, xpr, &target)) {
+                Ok(report) => println!("{}", serde_json::to_string(&report).unwrap()),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            }
+            return;
+        }
         Some("--tools") => {
             println!(
                 "{}",

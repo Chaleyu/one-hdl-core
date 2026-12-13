@@ -151,7 +151,7 @@ impl Project {
             discovery.input.revision = 1;
             let scan_disk = self.lists.as_ref().is_none_or(|lists| !lists.is_empty());
             let discover_scala = self.index_scala && (scan_disk || self.scala_without_lists);
-            let discover_vhdl = self.index_vhdl && scan_disk;
+            let mut discover_vhdl = self.index_vhdl && scan_disk;
             let discover_tcl = self.index_tcl && scan_disk;
             let mut discover_sv = false;
             if let Some(input) = self.overrides.get(root) {
@@ -171,10 +171,32 @@ impl Project {
                 for list in lists {
                     discovery.list(root, &root.join(list));
                 }
-            } else if root.join("files.f").is_file() {
-                discovery.list(root, &root.join("files.f"));
             } else {
-                discover_sv = true;
+                match hdl_project::vivado::discover(root).and_then(|file| {
+                    file.map(|p| hdl_project::vivado::read(root, &self.roots, &p, "design"))
+                        .transpose()
+                }) {
+                    Ok(Some(input)) => {
+                        discover_vhdl = false;
+                        if self.index_vhdl {
+                            for unit in input.for_family(hdl_project::Family::Vhdl).sources {
+                                discovery.vhdl.insert(root.join(unit.path));
+                            }
+                        }
+                        discovery.input = input.for_family(hdl_project::Family::Verilog);
+                        discovery
+                            .paths
+                            .extend(discovery.input.sources.iter().map(|u| root.join(&u.path)));
+                    }
+                    Err(e) => {
+                        discover_vhdl = false;
+                        discovery.warnings.push(e.to_string());
+                    }
+                    Ok(None) if root.join("files.f").is_file() => {
+                        discovery.list(root, &root.join("files.f"))
+                    }
+                    Ok(None) => discover_sv = true,
+                }
             }
             if discover_sv || discover_scala || discover_vhdl || discover_tcl {
                 discovery.walk(
@@ -340,6 +362,12 @@ impl Project {
     pub fn root(&self, uri: &Url) -> Option<PathBuf> {
         let path = uri.to_file_path().ok()?.canonicalize().ok()?;
         self.roots.contains(&path).then_some(path)
+    }
+
+    pub(super) fn saved_sv(&self, uri: &Url, doc: &Arc<Document<Verilog>>) -> bool {
+        self.files
+            .get(uri)
+            .is_some_and(|s| Arc::ptr_eq(doc, &s.doc))
     }
 
     pub(super) fn saved_vhdl(&self, uri: &Url, doc: &Arc<Document<Vhdl>>) -> bool {

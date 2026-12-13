@@ -27,6 +27,7 @@ python3 crates/hdl-lsp/tests/tools_smoke.py
 python3 crates/hdl-lsp/tests/compile_smoke.py
 python3 crates/hdl-lsp/tests/diagnostics_smoke.py
 python3 crates/hdl-lsp/tests/compilers_smoke.py
+python3 crates/hdl-lsp/tests/design_smoke.py
 python3 crates/hdl-lsp/tests/project_smoke.py
 python3 crates/hdl-lsp/tests/structure_smoke.py
 python3 crates/hdl-lsp/tests/graph_smoke.py
@@ -108,6 +109,69 @@ Review warnings for required parameters or missing interface declarations.
 Supply clock, reset and stimulus explicitly. The service returns text only.
 Recheck the version before using a preview. Set `ONE_HDL_SLANG` to a local
 Slang executable to compile both styles in `members_smoke.py`.
+
+## Mixed HDL projects (development)
+
+Run the unified server in a trusted project root. The included
+[mixed design](fixtures/mixed/chip.xpr) is a small static XPR fixture.
+
+```sh
+cargo build --locked --bins
+cd fixtures/mixed
+../../target/debug/one-hdl-lsp --design
+../../target/debug/one-hdl-lsp --design --xpr chip.xpr --target simulation
+```
+
+The design fixture has two paths from `top` to the same Verilog `leaf`.
+
+```text
+top (SV)
+├─ u_bridge → Bridge (VHDL) → rtl → u_leaf → leaf (Verilog)
+└─ u_wrapper → mkWrapper (BSV) → child → mkLeaf → BVI → leaf (Verilog)
+```
+
+The simulation target adds `tb`. The importer reads enabled HDL entries
+from design and, for simulation, simulation file sets in XML order.
+It understands file libraries, top, literal include paths, simple defines,
+`UsedIn`, `$PPRDIR`, `$PSRCDIR` and `$PGENDIR`. Paths must stay in the
+owning workspace. Invalid XML, DTDs and oversized input are rejected.
+Missing files and unexpanded IP, block designs and netlists are reported
+as incomplete. No Tcl scripts, Vivado processes or generators are run.
+
+A single root-level XPR is detected automatically and takes precedence over
+the default source lists. With several projects, select one using `--xpr`
+or the request's `xpr` field. If Vivado lists only generated RTL, an explicit
+`bsv.f` supplies original packages when the XPR contains no BSV. Without an
+XPR the design combines the SV input, `vhdl.f` and `bsv.f` or their scan
+fallbacks. Each compiler receives only its own language. Explicit editor
+SV overrides still control the existing SV graph and compilation requests.
+The `--project` command and `OneHDL/project` retain their SV schema.
+
+When `experimental.OneHDLDesign = 1`, send `OneHDL/design` with
+`{rootUri, target: "design"}` or `{rootUri, target: "simulation", xpr: "chip.xpr"}`.
+The query needs no compiler permission. It uses saved project files and
+live source buffers. Treat all indices as local to the returned snapshot.
+
+- `sources` and `sourceUris` share indices. `fileDependencies[i]` lists
+  distinct source indices directly required by file i for the recorded edges.
+- `nodes` contains declarations, UTF-16 ranges and source indices.
+  `roots`, `topCandidates` and `cycles` refer to node indices.
+- `edges` records the source, optional owner index `from`, instance, target,
+  candidate indices, kind and state. Traverse only resolved child edges.
+  Imports are file dependencies. `implementation` connects a VHDL entity
+  to an architecture. Cycles are finite witnesses.
+- `inputDigest` identifies the saved inputs. `snapshotDigest` reflects
+  editor bytes. Check `openVersions` and refresh before navigating.
+  Standard LSP incoming and outgoing calls reject stale mixed items.
+
+These are static candidates. VHDL names use ASCII case folding. Native
+same-library targets take precedence. A BSV module needs an explicit
+`synthesize` attribute for an SV instance to find it. BSV token analysis
+covers simple `mk*` constructor binds, imports and BVI wrappers. Component
+binding, generated names, preprocessing, type and port compatibility,
+Vivado run configuration and elaboration require independent verification.
+The importer preserves declared order without reproducing Vivado compile-order
+calculation. Compilers still run independently.
 
 ## External tools (development)
 
@@ -229,7 +293,7 @@ unresolved design references can still be checked by the compiler.
 ### GHDL and BSC projects
 
 From a trusted project root run `one-hdl-lsp --project-tool ghdl` or
-`one-hdl-lsp --project-tool bsc`. Each compiler reads only its own manifest.
+`one-hdl-lsp --project-tool bsc`. Without a [Vivado project](#mixed-hdl-projects-development), each compiler reads its own manifest.
 With no manifest, Core recursively selects that language's disk files in
 path order, excluding hidden entries, symlinks, build directories and nested
 workspace roots. Use a manifest when dependency order or membership matters.

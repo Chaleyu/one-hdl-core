@@ -1,6 +1,8 @@
 mod editor_map;
 pub use editor_map::record as record_source_map;
 mod compile;
+mod design;
+pub use design::inspect_design;
 mod generate;
 mod graph;
 mod project;
@@ -13,7 +15,7 @@ const PROJECT_SCHEMA: u32 = 1;
 
 pub fn capabilities() -> serde_json::Value {
     serde_json::json!({
-        "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
+        "OneHDLDesign":1, "OneHDLCompilerProject": 1, "OneHDLProjectDiagnostics": 1, "OneHDLProjectTool": 1, "OneHDLTools": 1, "OneHDLTcl": 1, "OneHDLVhdl": 1, "OneHDLStructure": STRUCTURE_SCHEMA, "OneHDLProject": PROJECT_SCHEMA,
         "OneHDLGenerate": 1, "OneHDLChisel": 1, "OneHDLSpinalHDL": 1,
         "OneHDLEditorMap": 1, "OneHDLSourceMap": 1, "OneHDLSpinalHDLSourceMap": 1
     })
@@ -447,6 +449,7 @@ impl LanguageServer for Backend {
                 "svh",
                 "f",
                 "scala",
+                "[xX][pP][rR]",
                 "bsv",
                 "[bB][sS][vV]",
                 "vhd",
@@ -927,6 +930,9 @@ impl LanguageServer for Backend {
                 );
             }
         }
+        if let Some(item) = self.mixed_item(&params.text_document_position_params).await {
+            return Ok(Some(vec![item]));
+        }
         Ok(sv::prepare(
             &self.verilog.lock().unwrap(),
             &params.text_document_position_params,
@@ -943,6 +949,14 @@ impl LanguageServer for Backend {
                 return Ok(Some(scala_nav::incoming(&scala, &params.item)));
             }
         }
+        if let Some(calls) = self.mixed_calls(&params.item, true).await {
+            return Ok(Some(
+                calls
+                    .into_iter()
+                    .map(|(from, from_ranges)| CallHierarchyIncomingCall { from, from_ranges })
+                    .collect(),
+            ));
+        }
         Ok(Some(sv::incoming(
             &self.verilog.lock().unwrap(),
             params.item,
@@ -957,6 +971,14 @@ impl LanguageServer for Backend {
             if scala.docs.contains_key(&params.item.uri) {
                 return Ok(Some(scala_nav::outgoing(&scala, &params.item)));
             }
+        }
+        if let Some(calls) = self.mixed_calls(&params.item, false).await {
+            return Ok(Some(
+                calls
+                    .into_iter()
+                    .map(|(to, from_ranges)| CallHierarchyOutgoingCall { to, from_ranges })
+                    .collect(),
+            ));
         }
         Ok(Some(sv::outgoing(
             &self.verilog.lock().unwrap(),
@@ -984,6 +1006,7 @@ pub async fn serve(mode: Mode) {
     })
     .custom_method("OneHDL/tools", Backend::list_tools)
     .custom_method("OneHDL/tool", Backend::run_tool)
+    .custom_method("OneHDL/design", Backend::design)
     .custom_method("OneHDL/compilerProject", Backend::compiler_project)
     .custom_method("OneHDL/projectTool", Backend::project_tool)
     .custom_method("OneHDL/sourceMap", Backend::source_map)
