@@ -344,6 +344,25 @@ designs in the same manifest. Each group starts with one `.v` or `.sv`
 followed by its `.scala` inputs. Always record the inputs used by the build.
 Hashing unrelated files cannot establish their provenance.
 
+For sbt subprojects with identically named files, record the complete
+inputs for each output separately. If CIRCT splits a design, include
+both the module and the top-level output. For example, from the build root:
+
+```sh
+one-hdl-lsp --source-map \
+  chisel/rtl/Counter.sv chisel/src/main/scala/*.scala \
+  chisel/rtl/Top.sv chisel/src/main/scala/*.scala \
+  spinalhdl/rtl/Top.v spinalhdl/src/main/scala/Counter.scala \
+    spinalhdl/src/main/scala/Top.scala spinalhdl/src/main/scala/Generate.scala \
+  > .onehdl-map.json.tmp && mv .onehdl-map.json.tmp .onehdl-map.json
+```
+
+The editor resolves `// @ Counter.scala l13` within the verified Scala
+inputs of that output. Repeated entries for one output share a single
+input set. If two inputs still match, a longer path in the generator
+annotation is required. Pair-only `OneHDL/sourceMap` requests lack this
+build context and keep checking the entire workspace root.
+
 Both directions require generator location comments. Every file in a
 matching group must agree with its SHA-256 on disk and in any open buffer.
 Missing, stale or ambiguous results produce no jumps. Paths are relative

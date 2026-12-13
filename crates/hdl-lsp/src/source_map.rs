@@ -39,27 +39,28 @@ fn checked<'a, A: Analysis>(w: &'a Workspace<A>, expected: &Snapshot) -> Result<
     Ok(doc)
 }
 
-fn matches_source(scala: &Workspace<Scala>, uri: &Url, file: &str) -> Result<bool> {
+fn matches_source<'a>(
+    candidates: impl Iterator<Item = &'a Url>,
+    uri: &Url,
+    file: &str,
+) -> Result<bool> {
     let normalized = file.replace('\\', "/");
     let path = Path::new(&normalized);
-    if path.components().any(|p| p == Component::ParentDir) {
+    let matches = |u: &Url| u.to_file_path().is_ok_and(|p| p.ends_with(path));
+    if path.components().any(|p| p == Component::ParentDir) || !matches(uri) {
         return Ok(false);
     }
-    let mut candidates = scala.docs.keys().filter(|u| {
-        scala.owner(u) == scala.owner(uri) && u.to_file_path().is_ok_and(|p| p.ends_with(path))
-    });
-    let Some(first) = candidates.next() else {
-        return Ok(false);
-    };
-    if candidates.next().is_some() {
-        if uri.to_file_path().is_ok_and(|p| p.ends_with(path)) {
+    let mut found = false;
+    for candidate in candidates {
+        if candidate == uri {
+            found = true;
+        } else if matches(candidate) {
             return Err(Error::invalid_params(
                 "Ambiguous Scala path in RTL locations",
             ));
         }
-        return Ok(false);
     }
-    Ok(first == uri)
+    Ok(found)
 }
 
 fn code_span(line: u32, text: &str) -> Option<(Position, Position)> {
@@ -78,16 +79,21 @@ pub fn query(
     sv: &Workspace<Verilog>,
     q: Request,
 ) -> Result<serde_json::Value> {
-    let locations = locate(scala, sv, &q)?;
+    // A pair-only request has no build input list. Keep the root-wide
+    // ambiguity check, even when the caller supplied a valid digest.
+    let root = scala.owner(&q.scala.uri);
+    let candidates = scala.docs.keys().filter(|u| scala.owner(u) == root);
+    let locations = locate(scala, sv, &q, candidates)?;
     Ok(
         serde_json::json!({"schema":1,"uri":q.uri,"scalaVersion":q.scala.version,"rtlVersion":q.rtl.version,"locations":locations}),
     )
 }
 
-pub fn locate(
+pub fn locate<'a>(
     scala: &Workspace<Scala>,
     sv: &Workspace<Verilog>,
     q: &Request,
+    candidates: impl Iterator<Item = &'a Url> + Clone,
 ) -> Result<Vec<Location>> {
     let forward = q.uri == q.scala.uri;
     if !forward && q.uri != q.rtl.uri {
@@ -133,7 +139,7 @@ pub fn locate(
             let matches = if let Some(value) = matching.get(file) {
                 *value
             } else {
-                let value = matches_source(scala, &q.scala.uri, file)?;
+                let value = matches_source(candidates.clone(), &q.scala.uri, file)?;
                 matching.insert(file, value);
                 value
             };

@@ -6,7 +6,7 @@
 
 ## 本轮进度
 
-按要求跳过 P0，M1–M11 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。M1–M11 未进入客户端固定的 Core 提交。VS Code 与 Zed 开发版已接入 Scala 硬件服务，未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
+按要求跳过 P0，M1–M11 已在 Core 工作区实现。下方勾选表示 Core 侧实现和本机测试通过。两个客户端的本地开发基线已包含 M1–M11。VS Code 与 Zed 开发版已接入 Scala 硬件服务，未发布。编辑器内的预览、确认和撤销仍须在各宿主单独验收。
 
 | 里程碑 | 可用入口 | 验收证据 |
 | --- | --- | --- |
@@ -197,10 +197,20 @@ ONE_HDL_SPINAL_RTL=target/spinalhdl-live/rtl/Top.v python3 crates/hdl-lsp/tests/
 - [x] 两端共用文档符号、定义、模块引用、补全、悬停和调用层次。VS Code 复用已校验的 Core 进程，另提供结构筛选和 RTL 跳转命令。独立扫描 Scala 时保留客户端对 SV 文件清单的控制。修正 macOS 根目录别名导致的跨文件定义丢失。
 - [x] Zed 将 Scala 注册到现有的 `one-hdl` 服务。考虑旧 Core 会将未知语言交给 BSV，Scala 需要在项目设置中显式加入 `one-hdl`。保留 Scala 扩展的语法、文件关联和 Metals。Verilog 与 SystemVerilog 的默认服务保持原样。
 - [x] [协议测试](../crates/hdl-lsp/tests/editor_map_smoke.py) 覆盖两种客户端索引方式、多根同名、多个生成文件、压缩位置、重复结果、目标目录、过期缓冲区、磁盘改动和越界路径。未记录、过期或有歧义时不跳转。映射查询不把生成文件加入编译清单。
+- [x] 按 RTL 输出合并构建记录，在该输出通过 SHA-256 校验的输入中解析位置注释。同一根下不同子项目可以各自拥有 `Counter.scala` 和 `Top.scala`。同一输出仍有多个候选时拒绝跳转，路径足够明确时才放行。仅提交文件对的 `OneHDL/sourceMap` 继续检查整个根目录。
 
 **本机验收**　2026-12-13 在 macOS arm64 上通过格式检查、Clippy、40 项 Rust 测试和 11 组 stdio 测试。隔离安装开发 VSIX 后，使用两个同名 Counter 工程验证两种框架的大纲、定义、引用、调用层次、补全、悬停、双向跳转和未保存编辑失效。Zed 1.32.0 通过 WASM 构建和扩展清单检查，隔离宿主实测 Scala 与 Verilog 的打开事件，回放其初始化与打开消息后验证 SpinalHDL 双向查询。
 
-**后续验收**　Zed 桌面快捷键和多目标选择、实际 Metals 并行运行、Linux、Windows、SSH 和 WSL 待复测。开发包使用同批次的工作区 Core。两端子模块尚未固定到 M10，未发布。
+**多子项目真实生成**　同一 sbt 根下运行 `sbt compile 'chisel/runMain Generate' 'spinalhdl/runMain demo.Generate'`。Chisel 7.17.0 与 firtool 1.162.0 分别输出 `Counter.sv` 和 `Top.sv`，SpinalHDL 1.15.1 通过 `withLineComment` 输出 `Top.v`。三个文件分别记录输入，保留生成器原始注释。两套设计都通过 Verilator 5.054 的 `--lint-only --top-module Top`。按源码和 RTL 的注释行检查两种客户端索引配置，每种 45 次查询。基线 `8fb55d6` 各漏掉 8 次 SpinalHDL 查询，修复后均为 45/45，包含外部 `Data.scala` 无结果检查。
+
+| 子项目 | VS Code 安装包与 Zed 桌面验证结果（行号从 1 开始） |
+| --- | --- |
+| Chisel | VS Code 从 `Counter.scala:15` 查到 `Counter.sv` 第 52、55、57、70、77 行。两端从第 57 行查到源码第 15、17 行。Zed 从第 17 行出发并返回第 17 行，另验证 `Top.scala:6 ↔ Top.sv:5`。VS Code 验证 `Top.scala:4 ↔ Top.sv:8,12`。 |
+| SpinalHDL | 两端均验证 `Counter.scala:13 ↔ Top.v:51`、`Top.scala:14 ↔ Top.v:30`，无需改写文件名注释。 |
+
+**使用边界**　以上行号来自本次生成。重新生成后须同步重建记录。构建方负责列全每个输出的输入，摘要只能验证已登记文件。旧版固定夹具的行号与上述输出不同。
+
+**后续验收**　远端可获取后验证干净检出和发布包。Linux、Windows、SSH 与 WSL 待测。
 
 ## M11 · Tcl 与 XDC 静态分析
 

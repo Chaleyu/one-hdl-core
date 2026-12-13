@@ -7,6 +7,7 @@ use hdl_verilog::Verilog;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -162,16 +163,28 @@ pub fn implementations(
     {
         return None;
     }
-    let mut hits = vec![];
+    // One output has one input scope. Repeated groups must not be able to
+    // split an ambiguous basename into two apparently unique matches.
+    let mut outputs = BTreeMap::<PathBuf, Group>::new();
     for group in manifest.groups {
-        let output = Path::new(&group.rtl.path);
+        if group.scala.is_empty() {
+            return None;
+        }
+        if let Some(existing) = outputs.get_mut(Path::new(&group.rtl.path)) {
+            if existing.rtl.sha256 != group.rtl.sha256 {
+                return None;
+            }
+            existing.scala.extend(group.scala);
+        } else {
+            outputs.insert(PathBuf::from(&group.rtl.path), group);
+        }
+    }
+    let mut hits = vec![];
+    for (output, group) in outputs {
         if output != relative && !group.scala.iter().any(|s| Path::new(&s.path) == relative) {
             continue;
         }
-        if !is_rtl(output)
-            || group.scala.is_empty()
-            || group.scala.iter().any(|s| !s.path.ends_with(".scala"))
-        {
+        if !is_rtl(&output) || group.scala.iter().any(|s| !s.path.ends_with(".scala")) {
             return None;
         }
         let target = load(&root, &mut rtl, &group.rtl, &mut budget)?;
@@ -180,17 +193,18 @@ pub fn implementations(
             .iter()
             .map(|f| load(&root, &mut scala, f, &mut budget))
             .collect::<Option<Vec<_>>>()?;
-        for source in inputs {
+        for source in &inputs {
             if origin != source.uri && origin != target.uri {
                 continue;
             }
             let query = Request {
-                scala: source,
+                scala: source.clone(),
                 rtl: target.clone(),
                 uri: origin.clone(),
                 position: p.position,
             };
-            hits.extend(source_map::locate(&scala, &rtl, &query).ok()?);
+            let candidates = inputs.iter().map(|input| &input.uri);
+            hits.extend(source_map::locate(&scala, &rtl, &query, candidates).ok()?);
         }
     }
     hits.sort_by(|a, b| {

@@ -24,6 +24,9 @@ def check(base, client, live):
     a, b = base / "spinalhdl", base / "chisel"
     for root in (a, b):
         shutil.copytree(ROOT / "fixtures" / root.name, root)
+    multi = base / "multi"
+    for root in (a, b):
+        shutil.copytree(root, multi / root.name)
     # Build outputs under target/ are intentionally not part of SV discovery.
     (a / "target").mkdir()
     rtl = a / "target/Top.v"
@@ -33,7 +36,7 @@ def check(base, client, live):
     maps = a / ".onehdl-map.json"
     opts = dict(fileLists=[], scalaWithoutFileLists=True) if live else {}
     caps = request("initialize", capabilities={}, initializationOptions=opts, workspaceFolders=[
-        dict(uri=root.as_uri(), name=root.name) for root in (a, b)])["capabilities"]
+        dict(uri=root.as_uri(), name=root.name) for root in (a, b, multi)])["capabilities"]
     assert caps["implementationProvider"] and caps["experimental"]["OneHDLEditorMap"] == 1
     client.send("initialized", {}, request=False)
     assert not jump(counter, 12)
@@ -73,6 +76,36 @@ def check(base, client, live):
     for path in ("../chisel/Counter.scala", str(counter), "target/Top.v"):
         result = subprocess.run([BIN, "--source-map", "target/Top.v", path], cwd=a, capture_output=True)
         assert result.returncode and not result.stdout, result
+    # Same root and basenames, distinct build inputs. Bare locations only
+    # identify a source within the complete set of inputs to that output.
+    sc = multi / "spinalhdl/Counter.scala"
+    cc = multi / "chisel/Counter.scala"
+    sv = multi / "chisel/Counter.sv"
+    verilog = multi / "spinalhdl/Top.v"
+    manifest = multi / maps.name
+    spinal = ["spinalhdl/Top.v", "spinalhdl/Counter.scala", "spinalhdl/Top.scala"]
+    chisel = ["chisel/Counter.sv", "chisel/Counter.scala", "chisel/Top.scala"]
+    manifest.write_bytes(record(multi, *spinal, *chisel))
+    assert [h["uri"] for h in jump(sc, 12)] == [verilog.as_uri()]
+    assert [h["uri"] for h in jump(verilog, 50)] == [sc.as_uri()]
+    assert [h["uri"] for h in jump(verilog, 28)] == [(sc.parent / "Top.scala").as_uri()]
+    assert [h["uri"] for h in jump(cc, 14)] == [sv.as_uri()] * 2
+    assert [(h["uri"], h["range"]["start"]["line"]) for h in jump(sv, 9)] == [
+        (cc.as_uri(), 14), (cc.as_uri(), 16)]
+    previous = cc.read_bytes()
+    cc.write_bytes(previous + b" ")
+    assert not jump(sv, 9) and jump(verilog, 50)
+    cc.write_bytes(previous)
+    for extra in ([chisel[1]], [spinal[0], chisel[1]]):
+        manifest.write_bytes(record(multi, *spinal, *extra))
+        assert not jump(verilog, 50) and not jump(sc, 12) and not jump(cc, 12)
+    # Qualified comments still work with both files in one output group.
+    qualified = multi / "qualified.v"
+    qualified.write_text(verilog.read_text().replace("@ Counter.scala", "@ spinalhdl/Counter.scala"))
+    manifest.write_bytes(record(multi, qualified.name, *spinal[1:], chisel[1]))
+    assert [h["uri"] for h in jump(qualified, 50)] == [sc.as_uri()]
+    assert [h["uri"] for h in jump(sc, 12)] == [qualified.as_uri()]
+    assert not jump(cc, 12)
     print("Editor navigation, build hashes, cross-root isolation and stale overlays: ok", opts)
 
 
